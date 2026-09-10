@@ -94,6 +94,10 @@ class WorkingDocument:
     def page_count(self) -> int:
         return len(self.items)
 
+    def source_page(self, item: PageItem) -> pymupdf.Page:
+        assert item.kind == "source" and item.source_index is not None
+        return self._doc[item.source_index]
+
     def page_size_pt(self, item: PageItem) -> tuple[float, float]:
         if item.kind == "source":
             assert item.source_index is not None
