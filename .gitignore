@@ -5,3 +5,14 @@
 CLAUDE.local.md
 CLAUDE.local.workspace/*
 
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# PyInstaller
+build/
+dist/
+*.spec
+

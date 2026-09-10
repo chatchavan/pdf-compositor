@@ -1,0 +1,225 @@
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from pdf2up.engine import (
+    CompositionSettings,
+    OffsetXY,
+    WorkingDocument,
+    cm_to_pt,
+    compose,
+    sheet_size_pt,
+)
+
+TEST_DIR = Path(__file__).resolve().parent.parent / "test"
+TEST_INPUT = TEST_DIR / "test_input.pdf"
+
+RENDER_DPI = 150
+
+
+@pytest.fixture()
+def working() -> WorkingDocument:
+    doc = WorkingDocument(TEST_INPUT)
+    yield doc
+    doc.close()
+
+
+def content_bbox_pt(page, region: tuple[float, float, float, float] | None = None):
+    """Bounding box (in PDF points) of non-white ink on `page`, found by
+    rasterizing — `get_drawings()` reports coordinates local to embedded Form
+    XObjects (as `show_pdf_page` produces), not device space, so it can't be
+    used directly to check where content actually lands on the sheet."""
+    clip = pymupdf_rect(page, region) if region else None
+    pix = page.get_pixmap(dpi=RENDER_DPI, colorspace="gray", clip=clip)
+    img = Image.frombytes("L", (pix.width, pix.height), pix.samples)
+    ink = img.point(lambda p: 255 if p < 250 else 0)
+    bbox = ink.getbbox()
+    if bbox is None:
+        return None
+    scale = 72.0 / RENDER_DPI
+    x0, y0, x1, y1 = bbox
+    ox = clip.x0 if clip else 0.0
+    oy = clip.y0 if clip else 0.0
+    return (ox + x0 * scale, oy + y0 * scale, ox + x1 * scale, oy + y1 * scale)
+
+
+def pymupdf_rect(page, region):
+    import pymupdf
+
+    return pymupdf.Rect(*region)
+
+
+def test_sheet_size_matches_reference_2up_pdf():
+    # test/test_2up.pdf is macOS's 2-per-sheet output of test_input.pdf: A4 landscape.
+    w, h = sheet_size_pt("A4")
+    assert w == pytest.approx(841.8897705078125, abs=0.5)
+    assert h == pytest.approx(595.2755737304688, abs=0.5)
+
+
+def test_a3_is_larger_than_a4():
+    a4_w, a4_h = sheet_size_pt("A4")
+    a3_w, a3_h = sheet_size_pt("A3")
+    assert a3_w > a4_w
+    assert a3_h > a4_h
+
+
+def test_compose_two_pages_yields_one_sheet(working: WorkingDocument):
+    settings = CompositionSettings()
+    out = compose(working, settings)
+    assert out.page_count == 1
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    rect = out[0].rect
+    assert rect.width == pytest.approx(sheet_w)
+    assert rect.height == pytest.approx(sheet_h)
+    out.close()
+
+
+def test_default_offset_centers_content_in_each_half(working: WorkingDocument):
+    # zoom=0.6 keeps the (larger) source page within its half-sheet box, so the
+    # bbox reflects placement rather than overflow into the neighboring pane.
+    settings = CompositionSettings(zoom=0.6, gap_cm=0.0)
+    out = compose(working, settings)
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+
+    x0, y0, x1, y1 = content_bbox_pt(out[0], (0, 0, half_w, sheet_h))
+    left_margin = x0
+    right_margin = half_w - x1
+    assert left_margin == pytest.approx(right_margin, abs=1.5)
+    out.close()
+
+
+def test_gap_pushes_right_pane_further_right(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+
+    def right_box_x0(gap_cm):
+        half_w = (sheet_w - cm_to_pt(gap_cm)) / 2
+        return half_w + cm_to_pt(gap_cm)
+
+    def right_pane_x0(doc, gap_cm):
+        # Clip a narrow window starting just before the right box's own
+        # (gap-dependent) left edge, so left-pane content can't bleed in.
+        box_x0 = right_box_x0(gap_cm)
+        bbox = content_bbox_pt(doc[0], (box_x0 - 5, 0, sheet_w, sheet_h))
+        return bbox[0]
+
+    no_gap = compose(working, CompositionSettings(zoom=0.6, gap_cm=0.0))
+    with_gap = compose(working, CompositionSettings(zoom=0.6, gap_cm=2.0))
+
+    # Adding a gap shifts the right box's start right by `gap`, but each half
+    # also narrows by `gap`/2 to keep the sheet width fixed; since content is
+    # centered in its (now narrower) half, the net visible shift is ~gap/2.
+    assert right_pane_x0(with_gap, 2.0) > right_pane_x0(no_gap, 0.0) + cm_to_pt(0.3)
+    no_gap.close()
+    with_gap.close()
+
+
+def test_zoom_scales_content(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+
+    small = compose(working, CompositionSettings(zoom=0.5))
+    large = compose(working, CompositionSettings(zoom=1.0))
+
+    def content_width(doc):
+        x0, _, x1, _ = content_bbox_pt(doc[0], (0, 0, half_w, sheet_h))
+        return x1 - x0
+
+    assert content_width(large) > content_width(small)
+    small.close()
+    large.close()
+
+
+def test_unified_offset_applies_to_both_panes(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+
+    settings = CompositionSettings(zoom=0.6, unified_offset=OffsetXY(x_cm=1.0, y_cm=0.5))
+    baseline = compose(working, CompositionSettings(zoom=0.6))
+    shifted = compose(working, settings)
+
+    b_x0, b_y0, _, _ = content_bbox_pt(baseline[0], (0, 0, half_w, sheet_h))
+    s_x0, s_y0, _, _ = content_bbox_pt(shifted[0], (0, 0, half_w, sheet_h))
+
+    assert s_x0 == pytest.approx(b_x0 + cm_to_pt(1.0), abs=1.0)
+    assert s_y0 == pytest.approx(b_y0 + cm_to_pt(0.5), abs=1.0)
+    baseline.close()
+    shifted.close()
+
+
+def test_odd_even_offset_mode_applies_independently(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+
+    settings = CompositionSettings(
+        zoom=0.6,
+        offset_mode="odd_even",
+        odd_offset=OffsetXY(x_cm=1.0),
+        even_offset=OffsetXY(x_cm=-1.0),
+    )
+    out = compose(working, settings)
+    baseline = compose(working, CompositionSettings(zoom=0.6))
+
+    left_x0, _, _, _ = content_bbox_pt(out[0], (0, 0, half_w, sheet_h))
+    _, _, right_x1, _ = content_bbox_pt(out[0], (half_w, 0, sheet_w, sheet_h))
+    b_left_x0, _, _, _ = content_bbox_pt(baseline[0], (0, 0, half_w, sheet_h))
+    _, _, b_right_x1, _ = content_bbox_pt(baseline[0], (half_w, 0, sheet_w, sheet_h))
+
+    assert left_x0 == pytest.approx(b_left_x0 + cm_to_pt(1.0), abs=1.0)
+    assert right_x1 == pytest.approx(b_right_x1 - cm_to_pt(1.0), abs=1.0)
+    out.close()
+    baseline.close()
+
+
+def test_delete_page_reduces_count(working: WorkingDocument):
+    assert working.page_count == 2
+    working.delete_at(0)
+    assert working.page_count == 1
+
+
+def test_insert_blank_before_and_after(working: WorkingDocument):
+    working.insert_blank_before(0)
+    assert working.page_count == 3
+    assert working.items[0].kind == "blank"
+
+    working.insert_blank_after(2)
+    assert working.page_count == 4
+    assert working.items[3].kind == "blank"
+
+
+def test_reset_restores_original_sequence(working: WorkingDocument):
+    working.delete_at(0)
+    working.insert_blank_after(0)
+    working.reset()
+    assert working.page_count == 2
+    assert all(item.kind == "source" for item in working.items)
+
+
+def test_blank_page_leaves_its_half_empty(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+
+    working.insert_blank_before(0)  # sequence: blank, page0, page1
+    out = compose(working, CompositionSettings(zoom=0.6), page_limit=2)
+
+    left_bbox = content_bbox_pt(out[0], (0, 0, half_w, sheet_h))
+    right_bbox = content_bbox_pt(out[0], (half_w, 0, sheet_w, sheet_h))
+    assert left_bbox is None
+    assert right_bbox is not None
+    out.close()
+
+
+def test_page_limit_restricts_composed_pages(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+
+    out_full = compose(working, CompositionSettings(zoom=0.6))
+    out_limited = compose(working, CompositionSettings(zoom=0.6), page_limit=1)
+    assert out_full.page_count == 1
+    assert out_limited.page_count == 1  # only one item -> still one sheet, right pane empty
+
+    right_bbox = content_bbox_pt(out_limited[0], (half_w, 0, sheet_w, sheet_h))
+    assert right_bbox is None
+    out_full.close()
+    out_limited.close()
