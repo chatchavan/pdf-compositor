@@ -14,9 +14,14 @@ odd 1-indexed working positions always land in the left column (both modes)
 and even positions in the right column — "odd/even" offset configs in the
 UI are equivalent to "left column/right column" offset configs.
 
-A `PageItem.hidden` source page composes as an empty pane (like a blank)
-but stays in the sequence and is reversible; deleting a page (only ever
-done to blanks — hiding is used for source pages instead) removes its slot.
+A `PageItem.hidden` source page is skipped entirely during composition —
+not rendered as an empty pane, but excluded from the sequence before
+pairing, so the remaining (visible) pages close up and re-pair around the
+gap (hiding page 2 of a 3-page document in 2up mode pairs page 1 with page
+3 on one sheet, rather than leaving page 1 alone with an empty second
+pane). It stays in the working list (visible, greyed out, in the page
+strip) and is reversible; deleting a page (only ever done to blanks —
+hiding is used for source pages instead) removes its slot outright.
 
 `PageItem.rotation` (0/90/180/270, clockwise) rotates that item's content
 independent of the source page's own orientation; `page_size_pt()` and
@@ -115,7 +120,7 @@ class PageItem:
     kind: Literal["source", "blank"]
     source_index: int | None = None
     blank_size_pt: tuple[float, float] | None = None
-    hidden: bool = False  # only meaningful for kind="source"; composes as an empty pane
+    hidden: bool = False  # only meaningful for kind="source"; skipped entirely during composition
     rotation: int = 0  # degrees, one of 0/90/180/270 (clockwise), applied on top of the source page
 
 
@@ -153,13 +158,15 @@ class WorkingDocument:
         return detect_source_orientation(self._doc)
 
     def max_page_size_pt(self) -> tuple[float, float]:
-        """The largest width and largest height across all current items
-        (not necessarily from the same page) — used to pick a default zoom
-        that can't overlap even the biggest page."""
-        if not self.items:
+        """The largest width and largest height across all currently
+        *visible* items (not necessarily from the same page) — used to pick
+        a default zoom that can't overlap even the biggest page. Hidden
+        items are excluded since they're skipped during composition."""
+        visible = [item for item in self.items if not item.hidden]
+        if not visible:
             w_mm, h_mm = PAPER_SIZES_MM["A4"]
             return w_mm * PT_PER_MM, h_mm * PT_PER_MM
-        sizes = [self.page_size_pt(item) for item in self.items]
+        sizes = [self.page_size_pt(item) for item in visible]
         return max(w for w, _ in sizes), max(h for _, h in sizes)
 
     def page_size_pt(self, item: PageItem) -> tuple[float, float]:
@@ -214,8 +221,8 @@ def _place_pane(
     zoom: float,
     offset: OffsetXY,
 ) -> None:
-    if item.kind != "source" or item.hidden:
-        return  # blank or hidden pane: leave the sheet empty there
+    if item.kind != "source":
+        return  # blank pane: leave the sheet empty there (hidden items never reach here -- compose() filters them out)
 
     box_x0, box_y0, box_x1, box_y1 = box
     box_w = box_x1 - box_x0
@@ -273,12 +280,13 @@ def pane_size_pt(settings: CompositionSettings) -> tuple[float, float]:
     return x1 - x0, y1 - y0
 
 
-def margin_guide_boxes(settings: CompositionSettings, margin_mm: float = 8.0) -> list[tuple[float, float, float, float]]:
-    """Each pane box inset by `margin_mm` on every side — a print-safe-margin
-    guide for the on-screen preview only; never drawn into the composed PDF
-    itself."""
+def margin_guide_box(settings: CompositionSettings, margin_mm: float = 8.0) -> tuple[float, float, float, float]:
+    """The single print-safe-margin guide: the whole *output* (composite)
+    sheet inset by `margin_mm` on every side — not per-pane. Preview-only;
+    never drawn into the composed PDF itself."""
     margin_pt = margin_mm * PT_PER_MM
-    return [(x0 + margin_pt, y0 + margin_pt, x1 - margin_pt, y1 - margin_pt) for x0, y0, x1, y1 in pane_boxes(settings)]
+    sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
+    return (margin_pt, margin_pt, sheet_w - margin_pt, sheet_h - margin_pt)
 
 
 def fit_zoom(working: WorkingDocument, settings: CompositionSettings) -> float:
@@ -297,12 +305,17 @@ def compose(
     settings: CompositionSettings,
     page_limit: int | None = None,
 ) -> pymupdf.Document:
-    """Build a new in-memory PDF with `working`'s items laid out 2-up or 4-up.
+    """Build a new in-memory PDF with `working`'s *visible* items laid out
+    2-up or 4-up. Hidden items are skipped before pairing, so the remaining
+    pages close up and re-pair around the gap (hiding page 2 of 3 in 2up
+    mode pairs page 1 with page 3, rather than leaving page 1 alone).
 
-    `page_limit` restricts composition to the first N working-list items
-    (used for the fast 4-page preview); pass None to compose the full document.
+    `page_limit` restricts composition to the first N visible items (used
+    for a fast preview); pass None to compose the full document.
     """
-    items = working.items if page_limit is None else working.items[:page_limit]
+    items = [item for item in working.items if not item.hidden]
+    if page_limit is not None:
+        items = items[:page_limit]
     sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
     boxes = pane_boxes(settings)
     panes_per_sheet = len(boxes)

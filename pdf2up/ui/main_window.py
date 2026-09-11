@@ -21,7 +21,7 @@ from pdf2up.engine import (
     compose,
     default_output_orientation,
     fit_zoom,
-    margin_guide_boxes,
+    margin_guide_box,
 )
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.settings_store import SettingsStore
@@ -235,11 +235,9 @@ class MainWindow(QMainWindow):
             return
         settings = self.controls.settings()
         scale = PREVIEW_RENDER_DPI / 72.0
-        rects = [
-            QRectF(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale)
-            for x0, y0, x1, y1 in margin_guide_boxes(settings)
-        ]
-        self.preview.set_margin_guides(rects)
+        x0, y0, x1, y1 = margin_guide_box(settings)
+        rect = QRectF(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale)
+        self.preview.set_margin_guides([rect])
 
     def _refit_zoom(self) -> None:
         """A control that changes pane geometry (sheet size/orientation/

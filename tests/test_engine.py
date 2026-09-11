@@ -14,8 +14,7 @@ from pdf2up.engine import (
     default_output_orientation,
     detect_source_orientation,
     fit_zoom,
-    margin_guide_boxes,
-    pane_boxes,
+    margin_guide_box,
     pane_size_pt,
     sheet_size_pt,
 )
@@ -44,6 +43,25 @@ def working4(tmp_path) -> WorkingDocument:
     path = tmp_path / "four_pages.pdf"
     four_page.save(path)
     four_page.close()
+
+    doc = WorkingDocument(path)
+    yield doc
+    doc.close()
+
+
+@pytest.fixture()
+def working3(tmp_path) -> WorkingDocument:
+    """A 3-page document (test_input.pdf's page 1 twice, then page 2) for
+    testing that a hidden middle page causes the others to re-pair."""
+    src = pymupdf.open(TEST_INPUT)
+    three_page = pymupdf.open()
+    three_page.insert_pdf(src, from_page=0, to_page=0)
+    three_page.insert_pdf(src, from_page=0, to_page=0)
+    three_page.insert_pdf(src, from_page=1, to_page=1)
+    src.close()
+    path = tmp_path / "three_pages.pdf"
+    three_page.save(path)
+    three_page.close()
 
     doc = WorkingDocument(path)
     yield doc
@@ -344,18 +362,51 @@ def test_pane_size_shrinks_from_2up_to_4up():
     assert four_up_h < two_up_h
 
 
-def test_hidden_page_composes_as_empty_pane(working: WorkingDocument):
+def test_hidden_page_is_skipped_not_left_as_an_empty_pane(working: WorkingDocument):
+    """Hiding one of a 2-page document's pages should collapse the output
+    to a single-pane sheet (the remaining page moves into the first pane),
+    not a sheet with one empty pane."""
     sheet_w, sheet_h = sheet_size_pt("A4")
     half_w = sheet_w / 2
 
     working.items[0].hidden = True
     out = compose(working, CompositionSettings(zoom=0.6))
+    assert out.page_count == 1
 
     left_bbox = content_bbox_pt(out[0], (0, 0, half_w, sheet_h))
     right_bbox = content_bbox_pt(out[0], (half_w, 0, sheet_w, sheet_h))
-    assert left_bbox is None
-    assert right_bbox is not None
+    assert left_bbox is not None  # the remaining (originally 2nd) page moved into pane 1
+    assert right_bbox is None
     out.close()
+
+
+def test_hiding_a_middle_page_re_pairs_the_others(working3: WorkingDocument):
+    """3 pages, hide page 2 -> 2up output should pair page 1 with page 3 on
+    a single sheet, not page 1 alone (with page 3 orphaned onto a 2nd sheet)."""
+    assert working3.page_count == 3
+    working3.items[1].hidden = True  # hide the middle page
+
+    out = compose(working3, CompositionSettings(zoom=0.6))
+    assert out.page_count == 1  # pages 1 and 3 paired onto one sheet, not two
+
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+    left_bbox = content_bbox_pt(out[0], (0, 0, half_w, sheet_h))
+    right_bbox = content_bbox_pt(out[0], (half_w, 0, sheet_w, sheet_h))
+    assert left_bbox is not None  # page 1
+    assert right_bbox is not None  # page 3, re-paired into the 2nd pane
+    out.close()
+
+
+def test_max_page_size_pt_excludes_hidden_items(working: WorkingDocument):
+    working.items[0].rotation = 90  # would otherwise change the max via this item
+    working.items[0].hidden = True
+    rotated_hidden_size = working.max_page_size_pt()
+
+    working.items[0].hidden = False
+    rotated_visible_size = working.max_page_size_pt()
+
+    assert rotated_hidden_size != rotated_visible_size
 
 
 def test_fit_zoom_keeps_content_within_its_pane(working: WorkingDocument):
@@ -455,19 +506,24 @@ def test_max_page_size_pt_reflects_rotation(working: WorkingDocument):
     assert rotated_h != unrotated_h or rotated_w != unrotated_w
 
 
-def test_margin_guide_boxes_are_inset_from_pane_boxes():
+def test_margin_guide_box_is_inset_from_the_whole_sheet_not_per_pane():
+    """The print-safe-margin guide is calculated on the output (composite)
+    sheet as a whole -- one box, not one per pane."""
     settings = CompositionSettings()
-    panes = pane_boxes(settings)
-    guides = margin_guide_boxes(settings, margin_mm=8.0)
-    assert len(guides) == len(panes)
+    sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
     margin_pt = 8.0 * (72.0 / 25.4)
-    for (px0, py0, px1, py1), (gx0, gy0, gx1, gy1) in zip(panes, guides):
-        assert gx0 == pytest.approx(px0 + margin_pt)
-        assert gy0 == pytest.approx(py0 + margin_pt)
-        assert gx1 == pytest.approx(px1 - margin_pt)
-        assert gy1 == pytest.approx(py1 - margin_pt)
+
+    gx0, gy0, gx1, gy1 = margin_guide_box(settings, margin_mm=8.0)
+    assert gx0 == pytest.approx(margin_pt)
+    assert gy0 == pytest.approx(margin_pt)
+    assert gx1 == pytest.approx(sheet_w - margin_pt)
+    assert gy1 == pytest.approx(sheet_h - margin_pt)
 
 
-def test_margin_guide_boxes_match_pane_count_in_4up():
-    guides = margin_guide_boxes(CompositionSettings(mode="4up"))
-    assert len(guides) == 4
+def test_margin_guide_box_is_a_single_box_regardless_of_mode():
+    # 4up has 4 panes, but still exactly one whole-sheet margin guide.
+    box_2up = margin_guide_box(CompositionSettings(mode="2up"))
+    box_4up = margin_guide_box(CompositionSettings(mode="4up"))
+    assert isinstance(box_2up, tuple) and len(box_2up) == 4
+    assert isinstance(box_4up, tuple) and len(box_4up) == 4
+    assert box_2up == box_4up  # same sheet size/orientation -> same guide box

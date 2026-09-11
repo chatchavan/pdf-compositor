@@ -40,7 +40,7 @@ from pdf2up.ui.sf_symbols import sf_symbol_pixmap, themed_sf_symbol_icon
 log = logging.getLogger(__name__)
 
 OVERLAY_DIM_ALPHA = 130  # whiten the thumbnail a bit so the eye.slash overlay reads clearly
-OVERLAY_SIZE_FRACTION = 0.85  # eye.slash overlay diameter, as a fraction of the thumbnail's shorter side
+OVERLAY_SIZE_FRACTION = 0.5  # eye.slash overlay diameter, as a fraction of the thumbnail's shorter side
 THUMBNAIL_DPI = 36
 THUMB_SIZE = QSize(70, 96)
 ICON_DEVICE_SCALE = 2  # render icons at 2x THUMB_SIZE for a crisp downscale (retina-style)
