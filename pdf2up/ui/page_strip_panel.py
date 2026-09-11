@@ -1,14 +1,13 @@
-"""Bottom page-strip mock: thumbnails + a 4-row/5-button action column.
+"""Bottom page-strip: thumbnails + a 4-row/5-button action column, driving
+the real `pdf2up.engine.WorkingDocument`.
 
-This is a self-contained visual mock with its own tiny undo/redo stack — it
-does not touch `pdf2up.engine.WorkingDocument`. Wiring these interactions to
-the real engine (so delete/hide/reorder actually affect composition) is WP10.
+Undo/redo is NOT owned here — MainWindow's UndoManager spans both page-list
+edits and settings changes, so this panel just exposes `undo_btn`/`redo_btn`
+as plain buttons (MainWindow wires their clicks) and emits `before_mutation`
+right before each edit so MainWindow can snapshot the pre-change state.
 """
 
 from __future__ import annotations
-
-import copy
-from dataclasses import dataclass
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
@@ -23,20 +22,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf2up.engine import PageItem, WorkingDocument
+from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.ui.sf_symbols import sf_symbol_pixmap, themed_sf_symbol_icon
 
 OVERLAY_DIM_ALPHA = 130  # whiten the thumbnail a bit so the eye.slash overlay reads clearly
-
+THUMBNAIL_DPI = 36
 THUMB_SIZE = QSize(70, 96)
 ITEM_ID_ROLE = Qt.ItemDataRole.UserRole
-
-
-@dataclass
-class MockPageItem:
-    kind: str  # "content" | "blank"
-    number: int | None  # original source page number (content items only)
-    pixmap: QPixmap | None  # rendered thumbnail; None for blank items
-    hidden: bool = False
 
 
 def _overlay_hidden(base: QPixmap) -> QPixmap:
@@ -62,28 +55,27 @@ def _overlay_hidden(base: QPixmap) -> QPixmap:
 
 
 class _ReorderableList(QListWidget):
-    """QListWidget whose internal drag-reorder snapshots the panel's undo
-    stack before the drop, then resyncs the panel's item order after."""
+    """QListWidget whose internal drag-reorder tells the panel to snapshot
+    (for undo) before the drop, then resyncs the panel's item order after."""
 
     def __init__(self, panel: "PageStripPanel") -> None:
         super().__init__()
         self._panel = panel
 
     def dropEvent(self, event) -> None:  # noqa: N802 - Qt override
-        self._panel._snapshot()
+        self._panel.before_mutation.emit()
         super().dropEvent(event)
         self._panel._sync_order_from_widget()
 
 
 class PageStripPanel(QWidget):
-    changed = Signal()
+    changed = Signal()  # page list content changed -> preview should update
+    before_mutation = Signal()  # about to mutate working.items -> caller should snapshot for undo
 
     def __init__(self) -> None:
         super().__init__()
-        self.items: list[MockPageItem] = []
-        self._original_items: list[MockPageItem] = []
-        self._undo_stack: list[list[MockPageItem]] = []
-        self._redo_stack: list[list[MockPageItem]] = []
+        self._working: WorkingDocument | None = None
+        self._thumbnail_cache: dict[int, QPixmap] = {}  # source_index -> rendered thumbnail
 
         outer = QHBoxLayout(self)
 
@@ -129,16 +121,15 @@ class PageStripPanel(QWidget):
         self.list_widget.itemSelectionChanged.connect(self._update_action_button)
         self.insert_btn.clicked.connect(self._on_insert)
         self.action_btn.clicked.connect(self._on_action)
-        self.undo_btn.clicked.connect(self.undo)
-        self.redo_btn.clicked.connect(self.redo)
-        self.reset_btn.clicked.connect(self.reset)
+        self.reset_btn.clicked.connect(self._on_reset)
+        # NOTE: undo_btn/redo_btn are intentionally not connected here —
+        # MainWindow wires them to its UndoManager.
 
         app = QApplication.instance()
         if app is not None:
             app.paletteChanged.connect(self._on_palette_changed)
 
         self._update_action_button()
-        self._update_undo_redo_enabled()
 
     def _set_undo_redo_icons(self) -> None:
         undo_icon = themed_sf_symbol_icon("arrow.uturn.backward")
@@ -148,38 +139,44 @@ class PageStripPanel(QWidget):
 
     def _on_palette_changed(self, *_args) -> None:
         self._set_undo_redo_icons()
-        self._refresh()
+        self.refresh()
+
+    def set_undo_redo_enabled(self, can_undo: bool, can_redo: bool) -> None:
+        self.undo_btn.setEnabled(can_undo)
+        self.redo_btn.setEnabled(can_redo)
 
     # ---- data plumbing --------------------------------------------------
 
-    def set_items(self, items: list[MockPageItem]) -> None:
-        self.items = items
-        self._original_items = [copy.copy(i) for i in items]
-        self._undo_stack.clear()
-        self._redo_stack.clear()
-        self._update_undo_redo_enabled()
-        self._refresh()
+    def set_working(self, working: WorkingDocument) -> None:
+        self._working = working
+        self._thumbnail_cache = {
+            i: pymupdf_pixmap_to_qpixmap(working.source_page_by_index(i).get_pixmap(dpi=THUMBNAIL_DPI))
+            for i in range(working.source_page_count)
+        }
+        self.refresh()
 
-    def _snapshot(self) -> None:
-        self._undo_stack.append([copy.copy(i) for i in self.items])
-        self._redo_stack.clear()
-        self._update_undo_redo_enabled()
+    def _thumbnail_for(self, item: PageItem) -> QPixmap:
+        if item.kind == "source" and item.source_index in self._thumbnail_cache:
+            return self._thumbnail_cache[item.source_index]
+        blank = QPixmap(THUMB_SIZE)
+        blank.fill(QColor("white"))
+        return blank
 
     def _selected_positions(self) -> list[int]:
         return sorted(index.row() for index in self.list_widget.selectedIndexes())
 
-    def _refresh(self) -> None:
-        selected_ids = {id(self.items[row]) for row in self._selected_positions()}
+    def refresh(self) -> None:
+        if self._working is None:
+            return
+        selected_ids = {id(self._working.items[row]) for row in self._selected_positions()}
         self.list_widget.blockSignals(True)
         self.list_widget.clear()
-        for item in self.items:
+        for item in self._working.items:
             list_item = QListWidgetItem()
-            if item.kind == "content" and item.pixmap is not None:
-                base_pix = item.pixmap
-                list_item.setText("" if item.hidden else str(item.number))
+            base_pix = self._thumbnail_for(item)
+            if item.kind == "source":
+                list_item.setText("" if item.hidden else str(item.source_index + 1))
             else:
-                base_pix = QPixmap(THUMB_SIZE)
-                base_pix.fill(QColor("white"))
                 list_item.setText("")
             if item.hidden:
                 list_item.setIcon(QIcon(_overlay_hidden(base_pix)))
@@ -197,10 +194,11 @@ class PageStripPanel(QWidget):
         self.changed.emit()
 
     def _sync_order_from_widget(self) -> None:
-        by_id = {id(item): item for item in self.items}
+        assert self._working is not None
+        by_id = {id(item): item for item in self._working.items}
         new_order = [by_id[self.list_widget.item(row).data(ITEM_ID_ROLE)] for row in range(self.list_widget.count())]
-        self.items = new_order
-        self._refresh()
+        self._working.items = new_order
+        self.refresh()
 
     # ---- button logic -----------------------------------------------------
 
@@ -208,11 +206,11 @@ class PageStripPanel(QWidget):
         positions = self._selected_positions()
         self.action_btn.setIcon(QIcon())
         self.action_btn.setText("")
-        if not positions:
+        if not positions or self._working is None:
             self.action_btn.setEnabled(False)
             return
         self.action_btn.setEnabled(True)
-        anchor = self.items[positions[-1]]  # most recently added to the selection
+        anchor = self._working.items[positions[-1]]  # most recently added to the selection
         if anchor.kind == "blank":
             self.action_btn.setText("−")  # "-"
             return
@@ -225,46 +223,28 @@ class PageStripPanel(QWidget):
 
     def _on_insert(self) -> None:
         positions = self._selected_positions()
-        if not positions:
+        if not positions or self._working is None:
             return
-        self._snapshot()
-        self.items.insert(positions[0], MockPageItem(kind="blank", number=None, pixmap=None))
-        self._refresh()
+        self.before_mutation.emit()
+        self._working.insert_blank_before(positions[0])
+        self.refresh()
 
     def _on_action(self) -> None:
         positions = self._selected_positions()
-        if not positions:
+        if not positions or self._working is None:
             return
-        self._snapshot()
+        self.before_mutation.emit()
         for pos in sorted(positions, reverse=True):
-            item = self.items[pos]
+            item = self._working.items[pos]
             if item.kind == "blank":
-                del self.items[pos]
+                self._working.delete_at(pos)
             else:
                 item.hidden = not item.hidden
-        self._refresh()
+        self.refresh()
 
-    def undo(self) -> None:
-        if not self._undo_stack:
+    def _on_reset(self) -> None:
+        if self._working is None:
             return
-        self._redo_stack.append([copy.copy(i) for i in self.items])
-        self.items = self._undo_stack.pop()
-        self._update_undo_redo_enabled()
-        self._refresh()
-
-    def redo(self) -> None:
-        if not self._redo_stack:
-            return
-        self._undo_stack.append([copy.copy(i) for i in self.items])
-        self.items = self._redo_stack.pop()
-        self._update_undo_redo_enabled()
-        self._refresh()
-
-    def reset(self) -> None:
-        self._snapshot()
-        self.items = [copy.copy(i) for i in self._original_items]
-        self._refresh()
-
-    def _update_undo_redo_enabled(self) -> None:
-        self.undo_btn.setEnabled(bool(self._undo_stack))
-        self.redo_btn.setEnabled(bool(self._redo_stack))
+        self.before_mutation.emit()
+        self._working.reset()
+        self.refresh()

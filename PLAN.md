@@ -42,23 +42,45 @@ single source of truth for "what's next" across sessions.
       that zoom level and scrollbar position are bit-identical before/after
       a slider change, plus before/after screenshots.
 
-## In progress / next
+- [x] README.md added (just the run command; not otherwise maintained).
+- [x] Default zoom now fits instead of overlapping: `engine.fit_zoom()` +
+      `pane_size_pt()`/`pane_boxes()` compute the largest zoom that keeps
+      every current page within its pane; `MainWindow._refit_zoom()` applies
+      it on load and whenever sheet size/orientation/mode changes (folded
+      into the same settings baseline rather than a separate undo step).
+- [x] 4-up mode: `CompositionSettings.mode` ("2up"/"4up"); `pane_boxes()`
+      returns a 2x2 grid for 4-up (sheet orientation only changes the
+      sheet's own physical dimensions there, not the grid shape). Controls
+      panel's "Sheet size" row is now "Output": paper-size dropdown + a
+      2-up/4-up dropdown beside it.
+- [x] WP10 — Page strip now drives the real `WorkingDocument` directly
+      (`pdf2up/ui/page_strip_panel.py` no longer has its own mock model):
+      `+`/hide/unhide/delete/drag-reorder/Reset all mutate `working.items`;
+      thumbnails are cached per source-page-index so reordering doesn't
+      re-render. Added `PageItem.hidden` to the engine — a hidden source
+      page composes as an empty pane but stays in the sequence and is
+      reversible (unlike deleting a blank, which removes its slot).
+- [x] WP11 — Global undo/redo (`pdf2up/ui/undo_manager.py`, unit-tested)
+      spans both page-list edits and settings changes in one stack. One-shot
+      controls (combos/radios/page-strip buttons) push one entry each,
+      captured *before* the change. The zoom/gap sliders only push one entry
+      per full drag (`sliderPressed`/`sliderReleased` gate the push, not
+      every intermediate tick). Both Reset buttons (page list, settings)
+      push their own entry. Verified end-to-end in a headless smoke test
+      (single-entry-per-drag, undo restoring a whole slider drag or a
+      sheet-size+refit-zoom change in one step, etc.).
+- [x] WP12 — Export polish: `_load`/`save_to` catch and report failures
+      (corrupt/encrypted/unwritable files) via `QMessageBox.critical` instead
+      of crashing; `save_to` shows a busy `QProgressDialog` for documents
+      over 20 pages. Note: composition is still synchronous, so this is a
+      busy indicator, not a cancelable/determinate progress bar — that would
+      need composition moved to a background thread, not done here.
 
-- [ ] WP10 — Real page-list behaviors on `WorkingDocument`: drag-to-reorder,
-      multi-select semantics (as specified above), hide-vs-delete (hidden
-      pages compose as an empty half, stay reversible; deleted blanks remove
-      the slot).
-- [ ] WP11 — Global undo/redo command stack covering page-list edits *and*
-      settings changes (zoom, gap, offsets, sheet size, orientation),
-      committed on release/completion, not per intermediate tick. Two Reset
-      actions (page list vs. settings) both push undo entries.
-- [ ] WP12 — Export polish: progress feedback for large documents, error
-      handling for corrupt/encrypted input PDFs.
+## Next
+
 - [ ] WP13 — Package as a `.app` via PyInstaller.
 
 ## Backlog (explicitly deferred — see `CLAUDE.md` "Future work")
 
 - [ ] Last-used-settings auto-restore + named, savable/loadable settings
       profiles. Keep settings as a serializable model so this drops in later.
-- [ ] Multi-file / batch processing.
-- [ ] A 4-up mode (four source pages per sheet, not just two).
