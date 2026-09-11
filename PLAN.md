@@ -58,8 +58,10 @@ single source of truth for "what's next" across sessions.
       `+`/hide/unhide/delete/drag-reorder/Reset all mutate `working.items`;
       thumbnails are cached per source-page-index so reordering doesn't
       re-render. Added `PageItem.hidden` to the engine — a hidden source
-      page composes as an empty pane but stays in the sequence and is
-      reversible (unlike deleting a blank, which removes its slot).
+      page is skipped entirely during composition (the remaining visible
+      pages re-pair around the gap; see the later correction below), but
+      stays in the working list and is reversible (unlike deleting a
+      blank, which removes its slot outright).
 - [x] WP11 — Global undo/redo (`pdf2up/ui/undo_manager.py`, unit-tested)
       spans both page-list edits and settings changes in one stack. One-shot
       controls (combos/radios/page-strip buttons) push one entry each,
@@ -136,9 +138,20 @@ single source of truth for "what's next" across sessions.
       sheet index stays put (clamped) across settings/page-count changes
       rather than resetting to sheet 1. **"Show print-safe margin"**
       checkbox in Position Offset draws a cyan, unfilled, 8mm-inset guide
-      box per pane (`engine.margin_guide_boxes`) directly into the
-      QGraphicsScene as an overlay — preview-only, never written into the
-      saved PDF.
+      box directly into the QGraphicsScene as an overlay — preview-only,
+      never written into the saved PDF. *(Corrected below: this is one box
+      for the whole output sheet, not one per pane.)*
+- [x] Two correctness fixes on top of WP-D/WP10:
+      1. The margin guide is calculated on the whole *output* (composite)
+         sheet, not per-pane — `engine.margin_guide_boxes()` (plural) is now
+         `margin_guide_box()` (singular), one box regardless of 2up/4up.
+      2. Hiding a page now actually *skips* it during composition instead of
+         leaving an empty pane in its slot: `compose()` filters hidden items
+         out before pairing, so hiding page 2 of a 3-page document in 2up
+         mode pairs page 1 with page 3 on one sheet (not page 1 alone with
+         page 3 orphaned onto a 2nd sheet). `max_page_size_pt()` (fit-zoom)
+         likewise excludes hidden items. The page strip's own display is
+         unchanged — hidden pages still show in place, greyed out.
 
 All planned work packages (WP0–WP13, WP-A–WP-D) and the settings/profiles
 backlog item are now done. New requests should be added here as they come in.
