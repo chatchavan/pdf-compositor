@@ -76,9 +76,18 @@ single source of truth for "what's next" across sessions.
       busy indicator, not a cancelable/determinate progress bar — that would
       need composition moved to a background thread, not done here.
 
-## Next
+- [x] WP13 — Packaged as a `.app` via PyInstaller (`pyinstaller --windowed
+      --name "PDF 2-up" --noconfirm main.py`, documented in README.md).
+      Verified: the build completes cleanly, the bundle contains the
+      compiled PyMuPDF (`libmupdf.dylib`, `_mupdf.so`) and PyObjC
+      (`_AppKit`/`_Foundation`/`_objc`) extensions, and the built binary
+      launches and stays running with no errors on stdout/stderr. Not
+      verified: interactive UI behavior inside the packaged app (this
+      sandbox has no real display to click through it) or code-signing/
+      notarization for distribution outside this Mac.
 
-- [ ] WP13 — Package as a `.app` via PyInstaller.
+All planned work packages (WP0–WP13) are now done. Remaining items are
+explicitly deferred (see below) or new requests to be added as they come in.
 
 ## Backlog (explicitly deferred — see `CLAUDE.md` "Future work")
 

@@ -12,4 +12,14 @@ pip install -r requirements.txt  # first time only
 python main.py
 ```
 
+## Build a standalone .app
+
+```bash
+source .venv/bin/activate
+pip install pyinstaller  # first time only
+pyinstaller --windowed --name "PDF 2-up" --noconfirm main.py
+```
+
+The bundle is written to `dist/PDF 2-up.app`.
+
 See `PLAN.md` for the current work-package backlog.
