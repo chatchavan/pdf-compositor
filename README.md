@@ -8,6 +8,7 @@ cd /Users/chat/local_git/pdf-2up-zoom-print
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+pip install pyinstaller
 python main.py
 ```
 
@@ -22,7 +23,6 @@ cd /Users/chat/local_git/pdf-2up-zoom-print && source .venv/bin/activate && pyth
 
 ```bash
 source .venv/bin/activate
-pip install pyinstaller  # first time only
 pyinstaller --windowed --name "PDF Compositor" --noconfirm main.py
 ```
 
