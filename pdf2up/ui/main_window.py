@@ -70,8 +70,8 @@ class MainWindow(QMainWindow):
 
         self.page_strip.changed.connect(self._update_preview_live)
         self.page_strip.before_mutation.connect(self._push_undo_snapshot)
-        self.page_strip.undo_btn.clicked.connect(self._on_undo)
-        self.page_strip.redo_btn.clicked.connect(self._on_redo)
+        self.preview.undo_btn.clicked.connect(self._on_undo)
+        self.preview.redo_btn.clicked.connect(self._on_redo)
 
         self.controls.profile_selected.connect(self._on_profile_selected)
         self.controls.save_profile_button.clicked.connect(self._on_save_profile_clicked)
@@ -213,7 +213,7 @@ class MainWindow(QMainWindow):
         self._update_preview_live()
 
     def _update_undo_redo_buttons(self) -> None:
-        self.page_strip.set_undo_redo_enabled(self.undo_manager.can_undo, self.undo_manager.can_redo)
+        self.preview.set_undo_redo_enabled(self.undo_manager.can_undo, self.undo_manager.can_redo)
 
     # ---- settings persistence / profiles --------------------------------
 

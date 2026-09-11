@@ -15,8 +15,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication
 
 try:
-    from AppKit import NSBitmapImageRep, NSImage, NSPNGFileType
-    from Foundation import NSMakeSize
+    from AppKit import NSBitmapImageRep, NSImage, NSImageSymbolConfiguration, NSPNGFileType
 
     _SF_SYMBOLS_AVAILABLE = True
 except ImportError:  # pragma: no cover - non-macOS fallback
@@ -30,7 +29,14 @@ def sf_symbols_available() -> bool:
 @lru_cache(maxsize=32)
 def sf_symbol_pixmap(name: str, point_size: int = 20) -> QPixmap | None:
     """Return a QPixmap for an SF Symbol name (e.g. "eye.slash"), or None
-    if unavailable (non-macOS, or the symbol name doesn't exist)."""
+    if unavailable (non-macOS, or the symbol name doesn't exist).
+
+    Note: `NSImage.setSize_()` (an earlier approach) does NOT actually
+    affect the rasterized size produced by `TIFFRepresentation()` — it
+    silently always renders at the symbol's default ~20pt size. Getting an
+    actually-larger bitmap for a larger `point_size` requires applying an
+    `NSImageSymbolConfiguration`, confirmed empirically (point_size 20/57/100
+    -> pixel width roughly 31/70/122, i.e. it now genuinely scales)."""
     if not _SF_SYMBOLS_AVAILABLE:
         return None
 
@@ -38,7 +44,11 @@ def sf_symbol_pixmap(name: str, point_size: int = 20) -> QPixmap | None:
     if image is None:
         return None
 
-    image.setSize_(NSMakeSize(point_size * 2, point_size * 2))  # @2x for crisp icons
+    config = NSImageSymbolConfiguration.configurationWithPointSize_weight_(float(point_size), 0.0)
+    image = image.imageWithSymbolConfiguration_(config)
+    if image is None:
+        return None
+
     tiff = image.TIFFRepresentation()
     rep = NSBitmapImageRep.imageRepWithData_(tiff)
     png_data = rep.representationUsingType_properties_(NSPNGFileType, None)

@@ -13,6 +13,7 @@ from __future__ import annotations
 from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QMouseEvent, QPainter, QPixmap, QTransform
 from PySide6.QtWidgets import (
+    QApplication,
     QGraphicsPixmapItem,
     QGraphicsScene,
     QGraphicsView,
@@ -23,9 +24,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf2up.ui.sf_symbols import themed_sf_symbol_icon
+
 MIN_ZOOM = 0.05
 MAX_ZOOM = 8.0
 ZOOM_STEP = 1.25
+BUTTON_GAP_PX = 48  # "around the width of a button", between nav and zoom controls
+LARGE_GAP_PX = 100  # between zoom controls and undo/redo
 
 
 class _ClickableLabel(QLabel):
@@ -66,19 +71,41 @@ class PreviewPanel(QWidget):
         layout.addWidget(self.view, 1)
 
         toolbar = QHBoxLayout()
+        self.prev_btn = QPushButton("◀︎")
+        self.next_btn = QPushButton("▶︎")
         self.zoom_out_btn = QPushButton("−")
         self.zoom_fit_btn = QPushButton("Fit")
         self.zoom_in_btn = QPushButton("+")
         self.zoom_label = QLabel("100%")
         self.zoom_label.setMinimumWidth(45)
         self.zoom_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        for btn in (self.zoom_out_btn, self.zoom_fit_btn, self.zoom_in_btn):
+        self.undo_btn = QPushButton()
+        self.redo_btn = QPushButton()
+        for btn in (
+            self.prev_btn,
+            self.next_btn,
+            self.zoom_out_btn,
+            self.zoom_fit_btn,
+            self.zoom_in_btn,
+            self.undo_btn,
+            self.redo_btn,
+        ):
             btn.setFixedWidth(48)
+        self.prev_btn.setEnabled(False)  # enabled once multi-sheet navigation is wired up
+        self.next_btn.setEnabled(False)
+        self._set_undo_redo_icons()
+
         toolbar.addStretch(1)
+        toolbar.addWidget(self.prev_btn)
+        toolbar.addWidget(self.next_btn)
+        toolbar.addSpacing(BUTTON_GAP_PX)
         toolbar.addWidget(self.zoom_out_btn)
         toolbar.addWidget(self.zoom_fit_btn)
         toolbar.addWidget(self.zoom_in_btn)
         toolbar.addWidget(self.zoom_label)
+        toolbar.addSpacing(LARGE_GAP_PX)
+        toolbar.addWidget(self.undo_btn)
+        toolbar.addWidget(self.redo_btn)
         toolbar.addStretch(1)
         self.toolbar_widget = QWidget()
         self.toolbar_widget.setLayout(toolbar)
@@ -88,6 +115,20 @@ class PreviewPanel(QWidget):
         self.zoom_out_btn.clicked.connect(lambda: self._apply_zoom(self._zoom / ZOOM_STEP))
         self.zoom_in_btn.clicked.connect(lambda: self._apply_zoom(self._zoom * ZOOM_STEP))
         self.zoom_fit_btn.clicked.connect(self._zoom_to_fit)
+
+        app = QApplication.instance()
+        if app is not None:
+            app.paletteChanged.connect(self._set_undo_redo_icons)
+
+    def _set_undo_redo_icons(self, *_args) -> None:
+        undo_icon = themed_sf_symbol_icon("arrow.uturn.backward")
+        redo_icon = themed_sf_symbol_icon("arrow.uturn.forward")
+        self.undo_btn.setIcon(undo_icon) if undo_icon is not None else self.undo_btn.setText("Undo")
+        self.redo_btn.setIcon(redo_icon) if redo_icon is not None else self.redo_btn.setText("Redo")
+
+    def set_undo_redo_enabled(self, can_undo: bool, can_redo: bool) -> None:
+        self.undo_btn.setEnabled(can_undo)
+        self.redo_btn.setEnabled(can_redo)
 
     # ---- drop ------------------------------------------------------------
 

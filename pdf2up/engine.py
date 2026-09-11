@@ -231,8 +231,13 @@ def _place_pane(
     rect = pymupdf.Rect(x0, y0, x0 + w, y0 + h)
 
     # `rect` must already use the *rotated* (post-rotation) dimensions —
-    # show_pdf_page fits the already-rotated content into it, not the raw page.
-    sheet.show_pdf_page(rect, src_doc, item.source_index, keep_proportion=True, rotate=item.rotation)
+    # show_pdf_page fits the already-rotated content into it, not the raw
+    # page. PageItem.rotation is degrees *clockwise* (the intuitive/UI
+    # convention); show_pdf_page's own `rotate` is counter-clockwise for
+    # positive values (verified empirically), hence the negation here.
+    sheet.show_pdf_page(
+        rect, src_doc, item.source_index, keep_proportion=True, rotate=(-item.rotation) % 360
+    )
 
 
 def pane_boxes(settings: CompositionSettings) -> list[tuple[float, float, float, float]]:
