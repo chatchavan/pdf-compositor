@@ -1,3 +1,4 @@
 PySide6
 pymupdf
 pillow
+pyobjc-framework-Cocoa; sys_platform == "darwin"

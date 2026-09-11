@@ -59,6 +59,15 @@ class ControlsPanel(QWidget):
         sheet_row.addRow("Sheet size", self.sheet_combo)
         layout.addLayout(sheet_row)
 
+        orientation_box = QGroupBox("Output orientation")
+        orientation_row = QHBoxLayout(orientation_box)
+        self.landscape_radio = QRadioButton("Landscape")
+        self.landscape_radio.setChecked(True)
+        self.portrait_radio = QRadioButton("Portrait")
+        orientation_row.addWidget(self.landscape_radio)
+        orientation_row.addWidget(self.portrait_radio)
+        layout.addWidget(orientation_box)
+
         zoom_box = QGroupBox("Zoom (before composing)")
         zoom_layout = QHBoxLayout(zoom_box)
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
@@ -101,6 +110,9 @@ class ControlsPanel(QWidget):
         offset_layout.addWidget(self.even_offset)
         layout.addWidget(offset_box)
 
+        self.reset_settings_button = QPushButton("Reset settings")
+        layout.addWidget(self.reset_settings_button)
+
         self.save_button = QPushButton("Save 2-up PDF…")
         layout.addWidget(self.save_button)
         layout.addStretch(1)
@@ -108,10 +120,12 @@ class ControlsPanel(QWidget):
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
         self.gap_slider.valueChanged.connect(self._on_gap_changed)
         self.sheet_combo.currentTextChanged.connect(lambda _: self.changed.emit())
+        self.landscape_radio.toggled.connect(lambda _: self.changed.emit())
         self.unified_radio.toggled.connect(self._on_mode_toggled)
         self.unified_offset.changed.connect(self.changed)
         self.odd_offset.changed.connect(self.changed)
         self.even_offset.changed.connect(self.changed)
+        self.reset_settings_button.clicked.connect(self._on_reset_settings)
         self.save_button.clicked.connect(self.save_clicked)
 
     def _on_zoom_changed(self, value: int) -> None:
@@ -127,6 +141,19 @@ class ControlsPanel(QWidget):
         self.unified_offset.setVisible(unified_checked)
         self.odd_offset.setVisible(not unified_checked)
         self.even_offset.setVisible(not unified_checked)
+        self.changed.emit()
+
+    def _on_reset_settings(self) -> None:
+        """Resets zoom/gap/offset/sheet-size/orientation only — separate
+        from the page strip's own Reset (which resets page edits)."""
+        self.sheet_combo.setCurrentText("A4")
+        self.landscape_radio.setChecked(True)
+        self.zoom_slider.setValue(100)
+        self.gap_slider.setValue(0)
+        self.unified_radio.setChecked(True)
+        for offset_row in (self.unified_offset, self.odd_offset, self.even_offset):
+            offset_row.x_spin.setValue(0.0)
+            offset_row.y_spin.setValue(0.0)
         self.changed.emit()
 
     def settings(self) -> CompositionSettings:

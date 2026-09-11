@@ -1,76 +1,52 @@
-from pathlib import Path
-
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
-from PySide6.QtWidgets import (
-    QFileDialog,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QVBoxLayout, QWidget
 
 from pdf2up.engine import WorkingDocument, compose
-from pdf2up.rendering import render_doc_pixmaps
+from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.ui.controls_panel import ControlsPanel
-from pdf2up.ui.page_list_panel import PageListPanel
+from pdf2up.ui.page_strip_panel import MockPageItem, PageStripPanel
 from pdf2up.ui.preview_panel import PreviewPanel
 
 PREVIEW_PAGE_LIMIT = 4  # first 4 source pages -> up to 2 composed sheets
+THUMBNAIL_DPI = 36
 
 
 class MainWindow(QMainWindow):
+    """Note: the page strip (bottom) is currently a self-contained visual
+    mock (see page_strip_panel.py) — its delete/hide/reorder/undo actions do
+    not yet affect the real WorkingDocument or the preview. Wiring that up
+    is WP10. The preview also does not recompute live from the controls
+    panel yet (WP9) -- it just shows the initial composition of the loaded
+    file so its zoom/pan behavior can be reviewed independently.
+    """
+
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("PDF 2-up")
-        self.resize(1200, 800)
-        self.setAcceptDrops(True)
+        self.resize(1280, 860)
 
         self.working: WorkingDocument | None = None
 
         central = QWidget()
-        root = QHBoxLayout(central)
+        root = QVBoxLayout(central)
 
-        self.page_list = PageListPanel()
-        self.page_list.setMinimumWidth(220)
-        root.addWidget(self.page_list, 0)
-
-        center = QVBoxLayout()
-        self.drop_label = QLabel("Drop a PDF here, or click Open…")
-        self.drop_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.open_button = QPushButton("Open PDF…")
-        center.addWidget(self.drop_label)
-        center.addWidget(self.open_button)
+        top = QHBoxLayout()
         self.preview = PreviewPanel()
-        center.addWidget(self.preview, 1)
-        root.addLayout(center, 1)
+        top.addWidget(self.preview, 1)
 
         self.controls = ControlsPanel()
         self.controls.setMinimumWidth(280)
-        root.addWidget(self.controls, 0)
+        top.addWidget(self.controls, 0)
+        root.addLayout(top, 1)
+
+        self.page_strip = PageStripPanel()
+        self.page_strip.setFixedHeight(170)
+        root.addWidget(self.page_strip, 0)
 
         self.setCentralWidget(central)
 
-        self.open_button.clicked.connect(self._open_dialog)
-        self.controls.changed.connect(self._update_preview)
+        self.preview.open_requested.connect(self._open_dialog)
+        self.preview.file_dropped.connect(self._load)
         self.controls.save_clicked.connect(self._save_dialog)
-        self.page_list.changed.connect(self._update_preview)
-
-    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
-        if event.mimeData().hasUrls() and any(
-            url.toLocalFile().lower().endswith(".pdf") for url in event.mimeData().urls()
-        ):
-            event.acceptProposedAction()
-
-    def dropEvent(self, event: QDropEvent) -> None:
-        for url in event.mimeData().urls():
-            path = url.toLocalFile()
-            if path.lower().endswith(".pdf"):
-                self._load(path)
-                break
 
     def _open_dialog(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Open PDF", "", "PDF files (*.pdf)")
@@ -81,18 +57,18 @@ class MainWindow(QMainWindow):
         if self.working is not None:
             self.working.close()
         self.working = WorkingDocument(path)
-        self.drop_label.setText(Path(path).name)
-        self.page_list.set_working(self.working)
-        self._update_preview()
 
-    def _update_preview(self) -> None:
-        if self.working is None:
-            return
+        mock_items = []
+        for i, item in enumerate(self.working.items):
+            pix = pymupdf_pixmap_to_qpixmap(self.working.source_page(item).get_pixmap(dpi=THUMBNAIL_DPI))
+            mock_items.append(MockPageItem(kind="content", number=i + 1, pixmap=pix))
+        self.page_strip.set_items(mock_items)
+
         settings = self.controls.settings()
         out = compose(self.working, settings, page_limit=PREVIEW_PAGE_LIMIT)
-        pixmaps = render_doc_pixmaps(out, dpi=100)
-        self.preview.show_pixmaps(pixmaps)
+        preview_pixmap = pymupdf_pixmap_to_qpixmap(out[0].get_pixmap(dpi=120))
         out.close()
+        self.preview.set_preview_pixmap(preview_pixmap)
 
     def _save_dialog(self) -> None:
         if self.working is None:
@@ -104,7 +80,6 @@ class MainWindow(QMainWindow):
         self.save_to(path)
 
     def save_to(self, path: str) -> None:
-        """Compose the full document (not just the preview) and write it out."""
         assert self.working is not None
         settings = self.controls.settings()
         out = compose(self.working, settings, page_limit=None)
