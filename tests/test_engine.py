@@ -13,6 +13,8 @@ from pdf2up.engine import (
     compose,
     default_output_orientation,
     detect_source_orientation,
+    fit_zoom,
+    pane_size_pt,
     sheet_size_pt,
 )
 
@@ -25,6 +27,23 @@ RENDER_DPI = 150
 @pytest.fixture()
 def working() -> WorkingDocument:
     doc = WorkingDocument(TEST_INPUT)
+    yield doc
+    doc.close()
+
+
+@pytest.fixture()
+def working4(tmp_path) -> WorkingDocument:
+    """A 4-page document (test_input.pdf's 2 pages, duplicated) for 4-up tests."""
+    src = pymupdf.open(TEST_INPUT)
+    four_page = pymupdf.open()
+    four_page.insert_pdf(src)
+    four_page.insert_pdf(src)
+    src.close()
+    path = tmp_path / "four_pages.pdf"
+    four_page.save(path)
+    four_page.close()
+
+    doc = WorkingDocument(path)
     yield doc
     doc.close()
 
@@ -282,3 +301,81 @@ def test_portrait_gap_separates_top_and_bottom_panes(working: WorkingDocument):
     assert bottom_pane_y0(with_gap, 2.0) > bottom_pane_y0(no_gap, 0.0) + cm_to_pt(0.3)
     no_gap.close()
     with_gap.close()
+
+
+def test_4up_packs_four_items_per_sheet(working4: WorkingDocument):
+    out = compose(working4, CompositionSettings(mode="4up", zoom=0.4))
+    assert out.page_count == 1  # 4 items, 4 panes/sheet -> exactly one sheet
+    out.close()
+
+
+def test_4up_fills_all_four_quadrants(working4: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4", "landscape")
+    mid_x, mid_y = sheet_w / 2, sheet_h / 2
+    quadrants = [
+        (0, 0, mid_x, mid_y),
+        (mid_x, 0, sheet_w, mid_y),
+        (0, mid_y, mid_x, sheet_h),
+        (mid_x, mid_y, sheet_w, sheet_h),
+    ]
+
+    out = compose(working4, CompositionSettings(mode="4up", zoom=0.4))
+    for region in quadrants:
+        assert content_bbox_pt(out[0], region) is not None
+    out.close()
+
+
+def test_4up_five_items_uses_two_sheets(working4: WorkingDocument):
+    working4.insert_blank_after(3)  # 5 items now
+    out = compose(working4, CompositionSettings(mode="4up", zoom=0.4))
+    assert out.page_count == 2
+    out.close()
+
+
+def test_pane_size_shrinks_from_2up_to_4up():
+    # Landscape 2up only splits the sheet's width (side-by-side panes);
+    # 4up splits both dimensions (a 2x2 grid), so its panes are smaller in
+    # area (and strictly shorter) even though the width happens to match.
+    two_up_w, two_up_h = pane_size_pt(CompositionSettings(mode="2up"))
+    four_up_w, four_up_h = pane_size_pt(CompositionSettings(mode="4up"))
+    assert four_up_w * four_up_h < two_up_w * two_up_h
+    assert four_up_h < two_up_h
+
+
+def test_hidden_page_composes_as_empty_pane(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+
+    working.items[0].hidden = True
+    out = compose(working, CompositionSettings(zoom=0.6))
+
+    left_bbox = content_bbox_pt(out[0], (0, 0, half_w, sheet_h))
+    right_bbox = content_bbox_pt(out[0], (half_w, 0, sheet_w, sheet_h))
+    assert left_bbox is None
+    assert right_bbox is not None
+    out.close()
+
+
+def test_fit_zoom_keeps_content_within_its_pane(working: WorkingDocument):
+    settings = CompositionSettings()  # default zoom=1.0 would overflow A4-in-half-A4-landscape
+    zoom = fit_zoom(working, settings)
+    pane_w, pane_h = pane_size_pt(settings)
+    src_w, src_h = working.max_page_size_pt()
+    assert zoom * src_w <= pane_w + 0.01
+    assert zoom * src_h <= pane_h + 0.01
+
+    out = compose(working, CompositionSettings(zoom=zoom))
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+    left_bbox = content_bbox_pt(out[0], (0, 0, half_w, sheet_h))
+    right_bbox = content_bbox_pt(out[0], (half_w, 0, sheet_w, sheet_h))
+    # a fitting zoom should not let either pane's content cross the midline
+    assert left_bbox[2] <= half_w + 1.0
+    assert right_bbox[0] >= half_w - 1.0
+    out.close()
+
+
+def test_fit_zoom_falls_back_for_empty_document(working: WorkingDocument):
+    working.items = []  # simulate a document with no (visible) pages
+    zoom = fit_zoom(working, CompositionSettings())
+    assert zoom > 0

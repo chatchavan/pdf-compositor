@@ -13,12 +13,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdf2up.engine import CompositionSettings, OffsetXY, Orientation as OrientationName, SheetSizeName
+from pdf2up.engine import (
+    CompositionSettings,
+    Mode as ModeName,
+    OffsetXY,
+    Orientation as OrientationName,
+    SheetSizeName,
+)
 
 GAP_STEPS_PER_CM = 10  # slider is in 0.1cm units
 ZOOM_MIN_PCT = 10
 ZOOM_MAX_PCT = 200
 GAP_MAX_CM = 5.0
+
+MODE_LABELS: dict[ModeName, str] = {"2up": "2-up", "4up": "4-up"}
+MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
 
 
 class OffsetRow(QWidget):
@@ -44,20 +53,30 @@ class OffsetRow(QWidget):
     def value(self) -> OffsetXY:
         return OffsetXY(x_cm=self.x_spin.value(), y_cm=self.y_spin.value())
 
+    def set_value(self, offset: OffsetXY) -> None:
+        self.x_spin.setValue(offset.x_cm)
+        self.y_spin.setValue(offset.y_cm)
+
 
 class ControlsPanel(QWidget):
-    changed = Signal()
+    changed = Signal()  # any setting changed -> live preview should update
+    layout_changed = Signal()  # sheet size/orientation/mode changed -> zoom may need refitting
     save_clicked = Signal()
 
     def __init__(self) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
 
-        sheet_row = QFormLayout()
+        output_row = QHBoxLayout()
+        output_row.addWidget(QLabel("Output"))
         self.sheet_combo = QComboBox()
         self.sheet_combo.addItems(["A4", "A3"])
-        sheet_row.addRow("Sheet size", self.sheet_combo)
-        layout.addLayout(sheet_row)
+        output_row.addWidget(self.sheet_combo)
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItems([MODE_LABELS["2up"], MODE_LABELS["4up"]])
+        output_row.addWidget(self.mode_combo)
+        output_row.addStretch(1)
+        layout.addLayout(output_row)
 
         orientation_box = QGroupBox("Output orientation")
         orientation_row = QHBoxLayout(orientation_box)
@@ -79,7 +98,7 @@ class ControlsPanel(QWidget):
         zoom_layout.addWidget(self.zoom_label)
         layout.addWidget(zoom_box)
 
-        gap_box = QGroupBox("Gap between the two pages")
+        gap_box = QGroupBox("Gap between pages")
         gap_layout = QHBoxLayout(gap_box)
         self.gap_slider = QSlider(Qt.Orientation.Horizontal)
         self.gap_slider.setRange(0, int(GAP_MAX_CM * GAP_STEPS_PER_CM))
@@ -119,14 +138,19 @@ class ControlsPanel(QWidget):
 
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
         self.gap_slider.valueChanged.connect(self._on_gap_changed)
-        self.sheet_combo.currentTextChanged.connect(lambda _: self.changed.emit())
-        self.landscape_radio.toggled.connect(lambda _: self.changed.emit())
+        self.sheet_combo.currentTextChanged.connect(self._emit_layout_changed)
+        self.mode_combo.currentTextChanged.connect(self._emit_layout_changed)
+        self.landscape_radio.toggled.connect(self._emit_layout_changed)
         self.unified_radio.toggled.connect(self._on_mode_toggled)
         self.unified_offset.changed.connect(self.changed)
         self.odd_offset.changed.connect(self.changed)
         self.even_offset.changed.connect(self.changed)
         self.reset_settings_button.clicked.connect(self._on_reset_settings)
         self.save_button.clicked.connect(self.save_clicked)
+
+    def _emit_layout_changed(self, *_args) -> None:
+        self.changed.emit()
+        self.layout_changed.emit()
 
     def _on_zoom_changed(self, value: int) -> None:
         self.zoom_label.setText(f"{value}%")
@@ -144,17 +168,27 @@ class ControlsPanel(QWidget):
         self.changed.emit()
 
     def _on_reset_settings(self) -> None:
-        """Resets zoom/gap/offset/sheet-size/orientation only — separate
-        from the page strip's own Reset (which resets page edits)."""
+        """Resets zoom/gap/offset/sheet-size/orientation/mode only —
+        separate from the page strip's own Reset (which resets page edits).
+        All the underlying widget signals are suppressed so this is a
+        single atomic change for live-preview and undo purposes."""
+        self.blockSignals(True)
         self.sheet_combo.setCurrentText("A4")
+        self.mode_combo.setCurrentText(MODE_LABELS["2up"])
         self.landscape_radio.setChecked(True)
         self.zoom_slider.setValue(100)
+        self.zoom_label.setText("100%")
         self.gap_slider.setValue(0)
+        self.gap_label.setText("0.0 cm")
         self.unified_radio.setChecked(True)
+        self.unified_offset.setVisible(True)
+        self.odd_offset.setVisible(False)
+        self.even_offset.setVisible(False)
         for offset_row in (self.unified_offset, self.odd_offset, self.even_offset):
-            offset_row.x_spin.setValue(0.0)
-            offset_row.y_spin.setValue(0.0)
+            offset_row.set_value(OffsetXY())
+        self.blockSignals(False)
         self.changed.emit()
+        self.layout_changed.emit()
 
     def set_orientation(self, orientation: OrientationName) -> None:
         if orientation == "portrait":
@@ -162,12 +196,40 @@ class ControlsPanel(QWidget):
         else:
             self.landscape_radio.setChecked(True)
 
+    def set_zoom_percent(self, percent: int) -> None:
+        self.zoom_slider.setValue(percent)  # QSlider clamps to its own range
+
+    def apply_settings(self, settings: CompositionSettings) -> None:
+        """Restore every widget from a CompositionSettings (used by undo/redo)
+        without emitting `changed`/`layout_changed` — the caller is
+        responsible for refreshing the preview/undo state once afterward."""
+        self.blockSignals(True)
+        self.sheet_combo.setCurrentText(settings.sheet_size)
+        self.mode_combo.setCurrentText(MODE_LABELS[settings.mode])
+        self.set_orientation(settings.orientation)
+        self.zoom_slider.setValue(round(settings.zoom * 100))
+        self.zoom_label.setText(f"{round(settings.zoom * 100)}%")
+        self.gap_slider.setValue(round(settings.gap_cm * GAP_STEPS_PER_CM))
+        self.gap_label.setText(f"{settings.gap_cm:.1f} cm")
+        unified = settings.offset_mode == "unified"
+        self.unified_radio.setChecked(unified)
+        self.odd_even_radio.setChecked(not unified)
+        self.unified_offset.setVisible(unified)
+        self.odd_offset.setVisible(not unified)
+        self.even_offset.setVisible(not unified)
+        self.unified_offset.set_value(settings.unified_offset)
+        self.odd_offset.set_value(settings.odd_offset)
+        self.even_offset.set_value(settings.even_offset)
+        self.blockSignals(False)
+
     def settings(self) -> CompositionSettings:
         sheet_size: SheetSizeName = self.sheet_combo.currentText()  # type: ignore[assignment]
         orientation: OrientationName = "portrait" if self.portrait_radio.isChecked() else "landscape"
+        mode: ModeName = MODE_BY_LABEL[self.mode_combo.currentText()]
         return CompositionSettings(
             sheet_size=sheet_size,
             orientation=orientation,
+            mode=mode,
             zoom=self.zoom_slider.value() / 100.0,
             gap_cm=self.gap_slider.value() / GAP_STEPS_PER_CM,
             offset_mode="unified" if self.unified_radio.isChecked() else "odd_even",

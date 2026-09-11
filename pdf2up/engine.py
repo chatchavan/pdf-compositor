@@ -6,13 +6,17 @@ A `WorkingDocument` holds an ordered list of `PageItem`s derived from a source
 PDF. Items can be real source pages or user-inserted blank pages; deleting a
 page just removes its item from the list (the source file is never modified).
 
-Composing pairs consecutive items onto sheets, two per sheet: side by side
-(left/right) for landscape output, or stacked (top/bottom) for portrait
-output. Because pairs are always (item[2k], item[2k+1]), the first pane
-always falls on an odd 1-indexed working position and the second pane
-always on an even one — so "odd/even" offset configs in the UI are
-equivalent to "first pane/second pane" (left/right, or top/bottom) offset
-configs.
+Composing groups consecutive items onto sheets: 2 per sheet side by side
+(landscape) or stacked top/bottom (portrait) in "2up" mode, or 4 per sheet
+in a 2x2 grid in "4up" mode (sheet orientation only changes the physical
+paper there, not the grid shape). Panes are filled in row-major order, so
+odd 1-indexed working positions always land in the left column (both modes)
+and even positions in the right column — "odd/even" offset configs in the
+UI are equivalent to "left column/right column" offset configs.
+
+A `PageItem.hidden` source page composes as an empty pane (like a blank)
+but stays in the sequence and is reversible; deleting a page (only ever
+done to blanks — hiding is used for source pages instead) removes its slot.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ PT_PER_CM = PT_PER_MM * 10.0
 
 SheetSizeName = Literal["A4", "A3"]
 Orientation = Literal["landscape", "portrait"]
+Mode = Literal["2up", "4up"]
 
 # ISO 216 sizes in mm, portrait (width, height).
 PAPER_SIZES_MM: dict[SheetSizeName, tuple[float, float]] = {
@@ -85,6 +90,7 @@ OffsetMode = Literal["unified", "odd_even"]
 class CompositionSettings:
     sheet_size: SheetSizeName = "A4"
     orientation: Orientation = "landscape"
+    mode: Mode = "2up"
     zoom: float = 1.0
     gap_cm: float = 0.0
     offset_mode: OffsetMode = "unified"
@@ -103,6 +109,7 @@ class PageItem:
     kind: Literal["source", "blank"]
     source_index: int | None = None
     blank_size_pt: tuple[float, float] | None = None
+    hidden: bool = False  # only meaningful for kind="source"; composes as an empty pane
 
 
 class WorkingDocument:
@@ -128,8 +135,21 @@ class WorkingDocument:
         assert item.kind == "source" and item.source_index is not None
         return self._doc[item.source_index]
 
+    def source_page_by_index(self, source_index: int) -> pymupdf.Page:
+        return self._doc[source_index]
+
     def detect_source_orientation(self) -> Orientation:
         return detect_source_orientation(self._doc)
+
+    def max_page_size_pt(self) -> tuple[float, float]:
+        """The largest width and largest height across all current items
+        (not necessarily from the same page) — used to pick a default zoom
+        that can't overlap even the biggest page."""
+        if not self.items:
+            w_mm, h_mm = PAPER_SIZES_MM["A4"]
+            return w_mm * PT_PER_MM, h_mm * PT_PER_MM
+        sizes = [self.page_size_pt(item) for item in self.items]
+        return max(w for w, _ in sizes), max(h for _, h in sizes)
 
     def page_size_pt(self, item: PageItem) -> tuple[float, float]:
         if item.kind == "source":
@@ -174,8 +194,8 @@ def _place_pane(
     zoom: float,
     offset: OffsetXY,
 ) -> None:
-    if item.kind != "source":
-        return  # blank pane: leave the sheet empty there
+    if item.kind != "source" or item.hidden:
+        return  # blank or hidden pane: leave the sheet empty there
 
     box_x0, box_y0, box_x1, box_y1 = box
     box_w = box_x1 - box_x0
@@ -192,43 +212,73 @@ def _place_pane(
     sheet.show_pdf_page(rect, src_doc, item.source_index, keep_proportion=True)
 
 
+def pane_boxes(settings: CompositionSettings) -> list[tuple[float, float, float, float]]:
+    """The pane rects for one sheet, in the row-major fill order panes are
+    assigned to (position 1, 2, 3, ...): 2 panes for "2up" (side by side for
+    landscape, stacked for portrait), or a 2x2 grid of 4 for "4up"
+    (orientation only changes the sheet's own physical dimensions there)."""
+    sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
+    gap_pt = cm_to_pt(settings.gap_cm)
+
+    if settings.mode == "4up":
+        col_w = (sheet_w - gap_pt) / 2
+        row_h = (sheet_h - gap_pt) / 2
+        return [
+            (0.0, 0.0, col_w, row_h),
+            (col_w + gap_pt, 0.0, sheet_w, row_h),
+            (0.0, row_h + gap_pt, col_w, sheet_h),
+            (col_w + gap_pt, row_h + gap_pt, sheet_w, sheet_h),
+        ]
+
+    if settings.orientation == "landscape":
+        half_w = (sheet_w - gap_pt) / 2
+        return [(0.0, 0.0, half_w, sheet_h), (half_w + gap_pt, 0.0, sheet_w, sheet_h)]
+
+    half_h = (sheet_h - gap_pt) / 2
+    return [(0.0, 0.0, sheet_w, half_h), (0.0, half_h + gap_pt, sheet_w, sheet_h)]
+
+
+def pane_size_pt(settings: CompositionSettings) -> tuple[float, float]:
+    """(width, height) of a single pane box — all panes in a sheet are the
+    same size, so the first is representative."""
+    x0, y0, x1, y1 = pane_boxes(settings)[0]
+    return x1 - x0, y1 - y0
+
+
+def fit_zoom(working: WorkingDocument, settings: CompositionSettings) -> float:
+    """The largest zoom factor that keeps every current page within its
+    pane box (no overlap into neighboring panes), for use as a sane default
+    instead of a literal 100%."""
+    pane_w, pane_h = pane_size_pt(settings)
+    src_w, src_h = working.max_page_size_pt()
+    if src_w <= 0 or src_h <= 0:
+        return 1.0
+    return min(pane_w / src_w, pane_h / src_h)
+
+
 def compose(
     working: WorkingDocument,
     settings: CompositionSettings,
     page_limit: int | None = None,
 ) -> pymupdf.Document:
-    """Build a new in-memory PDF with `working`'s items laid out 2-up.
+    """Build a new in-memory PDF with `working`'s items laid out 2-up or 4-up.
 
     `page_limit` restricts composition to the first N working-list items
     (used for the fast 4-page preview); pass None to compose the full document.
     """
     items = working.items if page_limit is None else working.items[:page_limit]
     sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
-    gap_pt = cm_to_pt(settings.gap_cm)
-
-    if settings.orientation == "landscape":
-        half_w = (sheet_w - gap_pt) / 2
-        first_box = (0.0, 0.0, half_w, sheet_h)
-        second_box = (half_w + gap_pt, 0.0, sheet_w, sheet_h)
-    else:
-        half_h = (sheet_h - gap_pt) / 2
-        first_box = (0.0, 0.0, sheet_w, half_h)
-        second_box = (0.0, half_h + gap_pt, sheet_w, sheet_h)
+    boxes = pane_boxes(settings)
+    panes_per_sheet = len(boxes)
 
     out = pymupdf.open()
     src_doc = working._source_doc()
 
-    for k in range(0, len(items), 2):
-        first_item = items[k]
-        second_item = items[k + 1] if k + 1 < len(items) else None
-
+    for k in range(0, len(items), panes_per_sheet):
+        chunk = items[k : k + panes_per_sheet]
         sheet = out.new_page(width=sheet_w, height=sheet_h)
-
-        first_offset = settings.offset_for_position(k + 1)
-        _place_pane(sheet, src_doc, first_item, first_box, settings.zoom, first_offset)
-
-        if second_item is not None:
-            second_offset = settings.offset_for_position(k + 2)
-            _place_pane(sheet, src_doc, second_item, second_box, settings.zoom, second_offset)
+        for i, item in enumerate(chunk):
+            offset = settings.offset_for_position(k + i + 1)
+            _place_pane(sheet, src_doc, item, boxes[i], settings.zoom, offset)
 
     return out
