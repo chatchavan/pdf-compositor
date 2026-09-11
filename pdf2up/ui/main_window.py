@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
 
         self.controls.changed.connect(self._on_controls_changed)
         self.controls.layout_changed.connect(self._refit_zoom)
+        self.controls.open_clicked.connect(self._open_dialog)
         self.controls.save_clicked.connect(self._save_dialog)
         self.controls.zoom_slider.sliderPressed.connect(self._on_slider_pressed)
         self.controls.zoom_slider.sliderReleased.connect(self._on_slider_released)

@@ -61,12 +61,16 @@ class OffsetRow(QWidget):
 class ControlsPanel(QWidget):
     changed = Signal()  # any setting changed -> live preview should update
     layout_changed = Signal()  # sheet size/orientation/mode changed -> zoom may need refitting
+    open_clicked = Signal()
     save_clicked = Signal()
     profile_selected = Signal(str)  # user picked a saved profile from the dropdown
 
     def __init__(self) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
+
+        self.open_button = QPushButton("Open PDF…")
+        layout.addWidget(self.open_button)
 
         profile_row = QHBoxLayout()
         profile_row.addWidget(QLabel("Profile"))
@@ -152,12 +156,14 @@ class ControlsPanel(QWidget):
         self.gap_slider.valueChanged.connect(self._on_gap_changed)
         self.sheet_combo.currentTextChanged.connect(self._emit_layout_changed)
         self.mode_combo.currentTextChanged.connect(self._emit_layout_changed)
+        self.mode_combo.currentTextChanged.connect(self._update_save_button_label)
         self.landscape_radio.toggled.connect(self._emit_layout_changed)
         self.unified_radio.toggled.connect(self._on_mode_toggled)
         self.unified_offset.changed.connect(self.changed)
         self.odd_offset.changed.connect(self.changed)
         self.even_offset.changed.connect(self.changed)
         self.reset_settings_button.clicked.connect(self._on_reset_settings)
+        self.open_button.clicked.connect(self.open_clicked)
         self.save_button.clicked.connect(self.save_clicked)
         self.profile_combo.activated.connect(self._on_profile_activated)
 
@@ -182,6 +188,10 @@ class ControlsPanel(QWidget):
     def _emit_layout_changed(self, *_args) -> None:
         self.changed.emit()
         self.layout_changed.emit()
+
+    def _update_save_button_label(self, *_args) -> None:
+        mode = MODE_BY_LABEL[self.mode_combo.currentText()]
+        self.save_button.setText(f"Save {MODE_LABELS[mode]} PDF…")
 
     def _on_zoom_changed(self, value: int) -> None:
         self.zoom_label.setText(f"{value}%")
@@ -218,6 +228,8 @@ class ControlsPanel(QWidget):
         for offset_row in (self.unified_offset, self.odd_offset, self.even_offset):
             offset_row.set_value(OffsetXY())
         self.blockSignals(False)
+        self.profile_combo.setCurrentText("(none)")  # "activated" only fires on user interaction, so this is safe
+        self._update_save_button_label()
         self.changed.emit()
         self.layout_changed.emit()
 
@@ -252,6 +264,7 @@ class ControlsPanel(QWidget):
         self.odd_offset.set_value(settings.odd_offset)
         self.even_offset.set_value(settings.even_offset)
         self.blockSignals(False)
+        self._update_save_button_label()
 
     def settings(self) -> CompositionSettings:
         sheet_size: SheetSizeName = self.sheet_combo.currentText()  # type: ignore[assignment]
