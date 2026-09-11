@@ -17,6 +17,12 @@ UI are equivalent to "left column/right column" offset configs.
 A `PageItem.hidden` source page composes as an empty pane (like a blank)
 but stays in the sequence and is reversible; deleting a page (only ever
 done to blanks — hiding is used for source pages instead) removes its slot.
+
+`PageItem.rotation` (0/90/180/270, clockwise) rotates that item's content
+independent of the source page's own orientation; `page_size_pt()` and
+`max_page_size_pt()` return the post-rotation (possibly width/height
+swapped) bounding box, since that's what fitting/centering/blank-sizing
+need to reason about.
 """
 
 from __future__ import annotations
@@ -110,6 +116,11 @@ class PageItem:
     source_index: int | None = None
     blank_size_pt: tuple[float, float] | None = None
     hidden: bool = False  # only meaningful for kind="source"; composes as an empty pane
+    rotation: int = 0  # degrees, one of 0/90/180/270 (clockwise), applied on top of the source page
+
+
+def _rotated_size(width: float, height: float, rotation: int) -> tuple[float, float]:
+    return (height, width) if rotation % 180 == 90 else (width, height)
 
 
 class WorkingDocument:
@@ -152,12 +163,15 @@ class WorkingDocument:
         return max(w for w, _ in sizes), max(h for _, h in sizes)
 
     def page_size_pt(self, item: PageItem) -> tuple[float, float]:
+        """Effective (post-rotation) size — swapped for a 90/270 rotation."""
         if item.kind == "source":
             assert item.source_index is not None
             rect = self._doc[item.source_index].rect
-            return rect.width, rect.height
-        assert item.blank_size_pt is not None
-        return item.blank_size_pt
+            w, h = rect.width, rect.height
+        else:
+            assert item.blank_size_pt is not None
+            w, h = item.blank_size_pt
+        return _rotated_size(w, h, item.rotation)
 
     def delete_at(self, position: int) -> None:
         del self.items[position]
@@ -169,6 +183,12 @@ class WorkingDocument:
     def insert_blank_after(self, position: int) -> None:
         size = self.page_size_pt(self.items[position])
         self.items.insert(position + 1, PageItem(kind="blank", blank_size_pt=size))
+
+    def rotate_at(self, position: int, delta_degrees: int) -> None:
+        """Rotate the item at `position` by `delta_degrees` (+90 = right/
+        clockwise, -90 = left/counter-clockwise), normalized to [0, 360)."""
+        item = self.items[position]
+        item.rotation = (item.rotation + delta_degrees) % 360
 
     def reset(self) -> None:
         self.items = self._original_items()
@@ -202,14 +222,17 @@ def _place_pane(
     box_h = box_y1 - box_y0
 
     src_page = src_doc[item.source_index]
-    w = src_page.rect.width * zoom
-    h = src_page.rect.height * zoom
+    eff_w, eff_h = _rotated_size(src_page.rect.width, src_page.rect.height, item.rotation)
+    w = eff_w * zoom
+    h = eff_h * zoom
 
     x0 = box_x0 + (box_w - w) / 2 + cm_to_pt(offset.x_cm)
     y0 = box_y0 + (box_h - h) / 2 + cm_to_pt(offset.y_cm)
     rect = pymupdf.Rect(x0, y0, x0 + w, y0 + h)
 
-    sheet.show_pdf_page(rect, src_doc, item.source_index, keep_proportion=True)
+    # `rect` must already use the *rotated* (post-rotation) dimensions —
+    # show_pdf_page fits the already-rotated content into it, not the raw page.
+    sheet.show_pdf_page(rect, src_doc, item.source_index, keep_proportion=True, rotate=item.rotation)
 
 
 def pane_boxes(settings: CompositionSettings) -> list[tuple[float, float, float, float]]:

@@ -379,3 +379,75 @@ def test_fit_zoom_falls_back_for_empty_document(working: WorkingDocument):
     working.items = []  # simulate a document with no (visible) pages
     zoom = fit_zoom(working, CompositionSettings())
     assert zoom > 0
+
+
+def test_page_size_pt_swaps_dimensions_for_90_and_270(working: WorkingDocument):
+    item = working.items[0]
+    w0, h0 = working.page_size_pt(item)
+
+    item.rotation = 90
+    w90, h90 = working.page_size_pt(item)
+    assert (w90, h90) == (h0, w0)
+
+    item.rotation = 270
+    w270, h270 = working.page_size_pt(item)
+    assert (w270, h270) == (h0, w0)
+
+    item.rotation = 180
+    w180, h180 = working.page_size_pt(item)
+    assert (w180, h180) == (w0, h0)
+
+
+def test_rotate_at_accumulates_and_normalizes(working: WorkingDocument):
+    working.rotate_at(0, 90)
+    assert working.items[0].rotation == 90
+    working.rotate_at(0, 90)
+    assert working.items[0].rotation == 180
+    working.rotate_at(0, -90)
+    assert working.items[0].rotation == 90
+    working.rotate_at(0, -180)
+    assert working.items[0].rotation == 270  # (90 - 180) % 360
+
+
+def test_rotated_page_composes_with_swapped_aspect_ratio(working: WorkingDocument):
+    """A rotated page's placed content should have a swapped aspect ratio
+    (within the same pane box), confirming _place_pane feeds show_pdf_page
+    a rect sized for the *rotated* content, not the raw page."""
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+
+    out_upright = compose(working, CompositionSettings(zoom=0.6))
+    upright_bbox = content_bbox_pt(out_upright[0], (0, 0, half_w, sheet_h))
+    out_upright.close()
+
+    working.items[0].rotation = 90
+    out_rotated = compose(working, CompositionSettings(zoom=0.6))
+    rotated_bbox = content_bbox_pt(out_rotated[0], (0, 0, half_w, sheet_h))
+    out_rotated.close()
+
+    upright_w, upright_h = upright_bbox[2] - upright_bbox[0], upright_bbox[3] - upright_bbox[1]
+    rotated_w, rotated_h = rotated_bbox[2] - rotated_bbox[0], rotated_bbox[3] - rotated_bbox[1]
+
+    # rotated content should be noticeably wider (and shorter) than upright,
+    # since the source page is portrait (taller than wide)
+    assert rotated_w > upright_w
+    assert rotated_h < upright_h
+
+
+def test_insert_blank_matches_rotated_selected_page_dimensions(working: WorkingDocument):
+    working.items[0].rotation = 90
+    rotated_w, rotated_h = working.page_size_pt(working.items[0])
+
+    working.insert_blank_before(0)
+    blank = working.items[0]
+    assert blank.kind == "blank"
+    assert working.page_size_pt(blank) == (rotated_w, rotated_h)
+
+
+def test_max_page_size_pt_reflects_rotation(working: WorkingDocument):
+    unrotated_w, unrotated_h = working.max_page_size_pt()
+    working.items[0].rotation = 90
+    rotated_w, rotated_h = working.max_page_size_pt()
+    # rotating the (portrait) first page swaps its contribution, so the
+    # max height across items should now come from a wider/shorter page
+    assert rotated_h != unrotated_h or rotated_w != unrotated_w
