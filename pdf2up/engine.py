@@ -6,11 +6,13 @@ A `WorkingDocument` holds an ordered list of `PageItem`s derived from a source
 PDF. Items can be real source pages or user-inserted blank pages; deleting a
 page just removes its item from the list (the source file is never modified).
 
-Composing pairs consecutive items onto landscape sheets, two per sheet
-(left pane, right pane). Because pairs are always (item[2k], item[2k+1]),
-the left pane always falls on an odd 1-indexed working position and the
-right pane always on an even one — so "odd/even" offset configs in the UI
-are equivalent to "left pane/right pane" offset configs.
+Composing pairs consecutive items onto sheets, two per sheet: side by side
+(left/right) for landscape output, or stacked (top/bottom) for portrait
+output. Because pairs are always (item[2k], item[2k+1]), the first pane
+always falls on an odd 1-indexed working position and the second pane
+always on an even one — so "odd/even" offset configs in the UI are
+equivalent to "first pane/second pane" (left/right, or top/bottom) offset
+configs.
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ PT_PER_MM = 72.0 / 25.4
 PT_PER_CM = PT_PER_MM * 10.0
 
 SheetSizeName = Literal["A4", "A3"]
+Orientation = Literal["landscape", "portrait"]
 
 # ISO 216 sizes in mm, portrait (width, height).
 PAPER_SIZES_MM: dict[SheetSizeName, tuple[float, float]] = {
@@ -37,10 +40,36 @@ def cm_to_pt(value_cm: float) -> float:
     return value_cm * PT_PER_CM
 
 
-def sheet_size_pt(sheet_size: SheetSizeName) -> tuple[float, float]:
-    """Landscape (width, height) in points for the given sheet size."""
+def sheet_size_pt(sheet_size: SheetSizeName, orientation: Orientation = "landscape") -> tuple[float, float]:
+    """(width, height) in points for the given sheet size/orientation.
+
+    "landscape" (two panes side by side) is the long side horizontal;
+    "portrait" (two panes stacked top/bottom) is the plain portrait sheet.
+    """
     w_mm, h_mm = PAPER_SIZES_MM[sheet_size]
-    return h_mm * PT_PER_MM, w_mm * PT_PER_MM
+    if orientation == "landscape":
+        return h_mm * PT_PER_MM, w_mm * PT_PER_MM
+    return w_mm * PT_PER_MM, h_mm * PT_PER_MM
+
+
+def detect_source_orientation(doc: pymupdf.Document) -> Orientation:
+    """Majority vote across `doc`'s pages: portrait (height >= width) or
+    landscape. Ties favor portrait."""
+    portrait_count = 0
+    landscape_count = 0
+    for page in doc:
+        if page.rect.height >= page.rect.width:
+            portrait_count += 1
+        else:
+            landscape_count += 1
+    return "portrait" if portrait_count >= landscape_count else "landscape"
+
+
+def default_output_orientation(source_orientation: Orientation) -> Orientation:
+    """The initial output-orientation toggle state for a given input
+    orientation: mirror it, since a same-orientation 2-up sheet would just
+    be a smaller copy of the input rather than a useful print layout."""
+    return "landscape" if source_orientation == "portrait" else "portrait"
 
 
 @dataclass
@@ -55,12 +84,13 @@ OffsetMode = Literal["unified", "odd_even"]
 @dataclass
 class CompositionSettings:
     sheet_size: SheetSizeName = "A4"
+    orientation: Orientation = "landscape"
     zoom: float = 1.0
     gap_cm: float = 0.0
     offset_mode: OffsetMode = "unified"
     unified_offset: OffsetXY = field(default_factory=OffsetXY)
-    odd_offset: OffsetXY = field(default_factory=OffsetXY)  # left pane
-    even_offset: OffsetXY = field(default_factory=OffsetXY)  # right pane
+    odd_offset: OffsetXY = field(default_factory=OffsetXY)  # first pane (left, or top if portrait)
+    even_offset: OffsetXY = field(default_factory=OffsetXY)  # second pane (right, or bottom if portrait)
 
     def offset_for_position(self, position_1_indexed: int) -> OffsetXY:
         if self.offset_mode == "unified":
@@ -97,6 +127,9 @@ class WorkingDocument:
     def source_page(self, item: PageItem) -> pymupdf.Page:
         assert item.kind == "source" and item.source_index is not None
         return self._doc[item.source_index]
+
+    def detect_source_orientation(self) -> Orientation:
+        return detect_source_orientation(self._doc)
 
     def page_size_pt(self, item: PageItem) -> tuple[float, float]:
         if item.kind == "source":
@@ -170,27 +203,32 @@ def compose(
     (used for the fast 4-page preview); pass None to compose the full document.
     """
     items = working.items if page_limit is None else working.items[:page_limit]
-    sheet_w, sheet_h = sheet_size_pt(settings.sheet_size)
+    sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
     gap_pt = cm_to_pt(settings.gap_cm)
-    half_w = (sheet_w - gap_pt) / 2
 
-    left_box = (0.0, 0.0, half_w, sheet_h)
-    right_box = (half_w + gap_pt, 0.0, sheet_w, sheet_h)
+    if settings.orientation == "landscape":
+        half_w = (sheet_w - gap_pt) / 2
+        first_box = (0.0, 0.0, half_w, sheet_h)
+        second_box = (half_w + gap_pt, 0.0, sheet_w, sheet_h)
+    else:
+        half_h = (sheet_h - gap_pt) / 2
+        first_box = (0.0, 0.0, sheet_w, half_h)
+        second_box = (0.0, half_h + gap_pt, sheet_w, sheet_h)
 
     out = pymupdf.open()
     src_doc = working._source_doc()
 
     for k in range(0, len(items), 2):
-        left_item = items[k]
-        right_item = items[k + 1] if k + 1 < len(items) else None
+        first_item = items[k]
+        second_item = items[k + 1] if k + 1 < len(items) else None
 
         sheet = out.new_page(width=sheet_w, height=sheet_h)
 
-        left_offset = settings.offset_for_position(k + 1)
-        _place_pane(sheet, src_doc, left_item, left_box, settings.zoom, left_offset)
+        first_offset = settings.offset_for_position(k + 1)
+        _place_pane(sheet, src_doc, first_item, first_box, settings.zoom, first_offset)
 
-        if right_item is not None:
-            right_offset = settings.offset_for_position(k + 2)
-            _place_pane(sheet, src_doc, right_item, right_box, settings.zoom, right_offset)
+        if second_item is not None:
+            second_offset = settings.offset_for_position(k + 2)
+            _place_pane(sheet, src_doc, second_item, second_box, settings.zoom, second_offset)
 
     return out

@@ -12,45 +12,29 @@ single source of truth for "what's next" across sessions.
 - [x] WP2/WP3 — First functional UI pass: drag-and-drop load, live 2-up
       preview from sliders, basic page delete/insert-blank/reset, Save
       (full document). Headless smoke-tested.
+- [x] WP7 — **Mock UI redesign** (static/fresh mock, no backend wiring):
+      output-orientation toggle in the controls panel; preview pane rebuilt
+      with zoom in/out/fit-to-page; page strip moved to a full-width bottom
+      panel (thumbnail + page-number label, 4-row/5-button column: `+`,
+      dynamic delete/hide, undo | redo, Reset) with drag-to-reorder and
+      Shift/Ctrl multi-select, its own local undo/redo stack; dynamic
+      delete/hide button (`-` for blank, `eye.slash`/`eye` SF Symbol for
+      content, fetched live via PyObjC/AppKit — no font redistribution, see
+      `pdf2up/ui/sf_symbols.py`); Open button removed in favor of a
+      click-or-drop drop-hint in the preview pane; second "Reset settings"
+      button in the controls panel. Follow-up fixes: button column width
+      capped at Reset's own size, hidden thumbnails overlay (not replace)
+      the original page image, and all custom icons are tinted to the
+      current Qt palette so they stay visible in dark mode.
+- [x] WP8 — Orientation wired into `pdf2up/engine.py`: `CompositionSettings
+      .orientation`, `sheet_size_pt(..., orientation)`, `compose()` stacks
+      panes top/bottom for portrait vs. side-by-side for landscape,
+      `detect_source_orientation`/`default_output_orientation` (majority
+      vote, mirrored) called from `MainWindow._load`. Unit-tested; the
+      preview panel still doesn't recompute live off this yet (WP9).
 
-## In progress
+## In progress / next
 
-- [ ] WP7 — **Mock UI redesign** (static/fresh mock, no backend wiring):
-  - [ ] Output config: orientation toggle (portrait/landscape) next to sheet
-        size; portrait = pages stacked top/bottom, landscape = side-by-side
-        (current). Auto-detect from input aspect ratio (majority vote) sets
-        the initial toggle, mirrored for portrait- vs landscape-majority
-        input.
-  - [ ] Preview panel: default zoom-to-fit; zoom in/out/fit buttons under the
-        preview; panning must not reset when unrelated controls change.
-  - [ ] Page strip (moved to bottom of the whole window, full width):
-        thumbnail + page-number label under it (no label for blank pages, no
-        numbered prefix — just the original page number), buttons in a
-        4-row/5-button column to the right (`+` insert-blank-before, dynamic
-        delete/hide button, undo | redo, Reset). Drag-and-drop reorder.
-        Multi-select via Shift (range) / Ctrl (toggle).
-  - [ ] Delete/hide button: shows `-` when selection is a blank page (hard
-        delete); shows the `eye.slash` SF Symbol when selection is a visible
-        content page (soft hide — greys out the row, overlays the eye.slash
-        icon, keeps its slot in the sequence, reversible); shows a plain
-        `eye` SF Symbol when selection is an already-hidden page (un-hide).
-        Multi-select: action applies per-item to the whole selection; `+`
-        applies only to the first selected page.
-  - [ ] Icons via PyObjC/AppKit `NSImage.imageWithSystemSymbolName_` at
-        runtime (eye / eye.slash / arrow.uturn.backward / arrow.uturn.forward)
-        — confirmed license-clean (no font redistribution), see
-        `pdf2up/ui/sf_symbols.py`.
-  - [ ] Open button removed; drop-hint label centered in the preview pane,
-        whole pane clickable to open a file *only* before a PDF is loaded;
-        replacing the file afterwards is drag-and-drop only.
-  - [ ] Second, separate "Reset" button in the settings panel that resets
-        only zoom/gap/offset/sheet-size/orientation (distinct from the page
-        list's Reset).
-
-## Next (after WP7 is approved)
-
-- [ ] WP8 — Wire orientation + auto-detect into `pdf2up/engine.py` (stacked
-      vs. side-by-side layout) and the sheet-size/orientation combination.
 - [ ] WP9 — Real zoom/pan for the preview (likely `QGraphicsView`), fit-to-page
       default, pan state preserved across unrelated control changes.
 - [ ] WP10 — Real page-list behaviors on `WorkingDocument`: drag-to-reorder,

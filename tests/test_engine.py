@@ -3,12 +3,16 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+import pymupdf
+
 from pdf2up.engine import (
     CompositionSettings,
     OffsetXY,
     WorkingDocument,
     cm_to_pt,
     compose,
+    default_output_orientation,
+    detect_source_orientation,
     sheet_size_pt,
 )
 
@@ -223,3 +227,58 @@ def test_page_limit_restricts_composed_pages(working: WorkingDocument):
     assert right_bbox is None
     out_full.close()
     out_limited.close()
+
+
+def test_portrait_sheet_size_is_not_rotated():
+    landscape_w, landscape_h = sheet_size_pt("A4", "landscape")
+    portrait_w, portrait_h = sheet_size_pt("A4", "portrait")
+    assert landscape_w == pytest.approx(portrait_h)
+    assert landscape_h == pytest.approx(portrait_w)
+    assert portrait_h > portrait_w  # tall, like a plain A4 sheet
+
+
+def test_detect_source_orientation_portrait_input():
+    doc = pymupdf.open(TEST_INPUT)
+    assert detect_source_orientation(doc) == "portrait"
+    doc.close()
+
+
+def test_default_output_orientation_mirrors_input():
+    assert default_output_orientation("portrait") == "landscape"
+    assert default_output_orientation("landscape") == "portrait"
+
+
+def test_portrait_orientation_stacks_panes_top_and_bottom(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4", "portrait")
+    half_h = sheet_h / 2
+
+    out = compose(working, CompositionSettings(orientation="portrait", zoom=0.6))
+    rect = out[0].rect
+    assert rect.width == pytest.approx(sheet_w)
+    assert rect.height == pytest.approx(sheet_h)
+
+    top_bbox = content_bbox_pt(out[0], (0, 0, sheet_w, half_h))
+    bottom_bbox = content_bbox_pt(out[0], (0, half_h, sheet_w, sheet_h))
+    assert top_bbox is not None
+    assert bottom_bbox is not None
+    out.close()
+
+
+def test_portrait_gap_separates_top_and_bottom_panes(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4", "portrait")
+
+    def bottom_box_y0(gap_cm):
+        half_h = (sheet_h - cm_to_pt(gap_cm)) / 2
+        return half_h + cm_to_pt(gap_cm)
+
+    def bottom_pane_y0(doc, gap_cm):
+        box_y0 = bottom_box_y0(gap_cm)
+        bbox = content_bbox_pt(doc[0], (0, box_y0 - 5, sheet_w, sheet_h))
+        return bbox[1]
+
+    no_gap = compose(working, CompositionSettings(orientation="portrait", zoom=0.6, gap_cm=0.0))
+    with_gap = compose(working, CompositionSettings(orientation="portrait", zoom=0.6, gap_cm=2.0))
+
+    assert bottom_pane_y0(with_gap, 2.0) > bottom_pane_y0(no_gap, 0.0) + cm_to_pt(0.3)
+    no_gap.close()
+    with_gap.close()

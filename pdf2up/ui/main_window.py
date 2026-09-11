@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QVBoxLayout, QWidget
 
-from pdf2up.engine import WorkingDocument, compose
+from pdf2up.engine import WorkingDocument, compose, default_output_orientation
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.ui.controls_panel import ControlsPanel
 from pdf2up.ui.page_strip_panel import MockPageItem, PageStripPanel
@@ -16,7 +16,8 @@ class MainWindow(QMainWindow):
     not yet affect the real WorkingDocument or the preview. Wiring that up
     is WP10. The preview also does not recompute live from the controls
     panel yet (WP9) -- it just shows the initial composition of the loaded
-    file so its zoom/pan behavior can be reviewed independently.
+    file (with orientation auto-detected per WP8) so its zoom/pan behavior
+    can be reviewed independently.
     """
 
     def __init__(self) -> None:
@@ -57,6 +58,9 @@ class MainWindow(QMainWindow):
         if self.working is not None:
             self.working.close()
         self.working = WorkingDocument(path)
+
+        source_orientation = self.working.detect_source_orientation()
+        self.controls.set_orientation(default_output_orientation(source_orientation))
 
         mock_items = []
         for i, item in enumerate(self.working.items):

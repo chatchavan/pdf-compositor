@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdf2up.engine import CompositionSettings, OffsetXY, SheetSizeName
+from pdf2up.engine import CompositionSettings, OffsetXY, Orientation as OrientationName, SheetSizeName
 
 GAP_STEPS_PER_CM = 10  # slider is in 0.1cm units
 ZOOM_MIN_PCT = 10
@@ -156,10 +156,18 @@ class ControlsPanel(QWidget):
             offset_row.y_spin.setValue(0.0)
         self.changed.emit()
 
+    def set_orientation(self, orientation: OrientationName) -> None:
+        if orientation == "portrait":
+            self.portrait_radio.setChecked(True)
+        else:
+            self.landscape_radio.setChecked(True)
+
     def settings(self) -> CompositionSettings:
         sheet_size: SheetSizeName = self.sheet_combo.currentText()  # type: ignore[assignment]
+        orientation: OrientationName = "portrait" if self.portrait_radio.isChecked() else "landscape"
         return CompositionSettings(
             sheet_size=sheet_size,
+            orientation=orientation,
             zoom=self.zoom_slider.value() / 100.0,
             gap_cm=self.gap_slider.value() / GAP_STEPS_PER_CM,
             offset_mode="unified" if self.unified_radio.isChecked() else "odd_even",
