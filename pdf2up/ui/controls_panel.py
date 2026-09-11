@@ -1,5 +1,6 @@
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -64,6 +65,7 @@ class ControlsPanel(QWidget):
     open_clicked = Signal()
     save_clicked = Signal()
     profile_selected = Signal(str)  # user picked a saved profile from the dropdown
+    margin_guide_toggled = Signal(bool)  # a view-only preview aid, not part of CompositionSettings/undo
 
     def __init__(self) -> None:
         super().__init__()
@@ -143,6 +145,10 @@ class ControlsPanel(QWidget):
         offset_layout.addWidget(self.unified_offset)
         offset_layout.addWidget(self.odd_offset)
         offset_layout.addWidget(self.even_offset)
+
+        self.show_margin_checkbox = QCheckBox("Show print-safe margin")
+        offset_layout.addWidget(self.show_margin_checkbox)
+
         layout.addWidget(offset_box)
 
         self.reset_settings_button = QPushButton("Reset settings")
@@ -166,6 +172,7 @@ class ControlsPanel(QWidget):
         self.open_button.clicked.connect(self.open_clicked)
         self.save_button.clicked.connect(self.save_clicked)
         self.profile_combo.activated.connect(self._on_profile_activated)
+        self.show_margin_checkbox.toggled.connect(self.margin_guide_toggled)
 
     def _on_profile_activated(self, index: int) -> None:
         """`activated` (unlike `currentTextChanged`) only fires on real user

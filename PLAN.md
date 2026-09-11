@@ -101,5 +101,44 @@ single source of truth for "what's next" across sessions.
       restore-across-sessions, save/load/delete via the dropdown, and undo
       of a profile load.
 
-All planned work packages (WP0–WP13) and the settings/profiles backlog item
-are now done. New requests should be added here as they come in.
+- [x] WP-A — Controls panel: "Open PDF…" button above the Profile row
+      (in addition to, not replacing, click-to-open on the empty preview);
+      Save button label follows 2-up/4-up mode; "Reset settings" also
+      resets the Profile dropdown to "(none)".
+- [x] WP-B — Per-page rotation in the engine: `PageItem.rotation`
+      (0/90/180/270, clockwise); `_place_pane` passes PyMuPDF's `rotate=`
+      (negated — verified empirically that positive values are actually
+      counter-clockwise there); `page_size_pt`/`max_page_size_pt` return
+      the rotated (dimension-swapped) bounding box, so fit-zoom and
+      "insert blank = same size as the selected page" stay correct under
+      rotation. `WorkingDocument.rotate_at()`.
+- [x] WP-C — Page strip: right-click **Rotate Left/Right** context menu
+      (whole multi-selection, source and blank pages alike); page-strip
+      **Reset button removed** (global undo/redo covers it); **custom
+      drag-and-drop reorder** replacing Qt's unreliable built-in
+      IconMode/horizontal InternalMove (paints a blue insertion-line
+      indicator, computes the drop index itself, includes debug logging);
+      **bigger hidden-page eye icon**. That last one, and a general icon
+      review, turned up a real bug in `pdf2up/ui/sf_symbols.py`:
+      `NSImage.setSize_()` never actually affected the rendered bitmap
+      size — every SF Symbol icon in the app was silently rendering at a
+      fixed ~21x16px regardless of `point_size`. Fixed via
+      `NSImageSymbolConfiguration`, verified point_size now genuinely
+      controls the rendered size.
+- [x] WP-D — Preview: **undo/redo moved** to the preview toolbar (removed
+      from the page strip); **full-document composition** for preview and
+      Save alike (`MainWindow._composed`, no longer capped at 4 source
+      pages); **Prev/Next sheet navigation** with a small pixmap cache and
+      background-deferred prefetch of the adjacent sheet
+      (`QTimer.singleShot(0, ...)`) so navigation usually feels instant,
+      falling back to a synchronous render behind a custom circular
+      spinner (`preview_panel._Spinner`) when the cache misses; current
+      sheet index stays put (clamped) across settings/page-count changes
+      rather than resetting to sheet 1. **"Show print-safe margin"**
+      checkbox in Position Offset draws a cyan, unfilled, 8mm-inset guide
+      box per pane (`engine.margin_guide_boxes`) directly into the
+      QGraphicsScene as an overlay — preview-only, never written into the
+      saved PDF.
+
+All planned work packages (WP0–WP13, WP-A–WP-D) and the settings/profiles
+backlog item are now done. New requests should be added here as they come in.

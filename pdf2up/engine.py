@@ -273,6 +273,14 @@ def pane_size_pt(settings: CompositionSettings) -> tuple[float, float]:
     return x1 - x0, y1 - y0
 
 
+def margin_guide_boxes(settings: CompositionSettings, margin_mm: float = 8.0) -> list[tuple[float, float, float, float]]:
+    """Each pane box inset by `margin_mm` on every side — a print-safe-margin
+    guide for the on-screen preview only; never drawn into the composed PDF
+    itself."""
+    margin_pt = margin_mm * PT_PER_MM
+    return [(x0 + margin_pt, y0 + margin_pt, x1 - margin_pt, y1 - margin_pt) for x0, y0, x1, y1 in pane_boxes(settings)]
+
+
 def fit_zoom(working: WorkingDocument, settings: CompositionSettings) -> float:
     """The largest zoom factor that keeps every current page within its
     pane box (no overlap into neighboring panes), for use as a sane default

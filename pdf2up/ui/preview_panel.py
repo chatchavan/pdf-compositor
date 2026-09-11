@@ -10,11 +10,12 @@ stable across unrelated slider changes.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QMouseEvent, QPainter, QPixmap, QTransform
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsPixmapItem,
+    QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsView,
     QHBoxLayout,
@@ -31,6 +32,7 @@ MAX_ZOOM = 8.0
 ZOOM_STEP = 1.25
 BUTTON_GAP_PX = 48  # "around the width of a button", between nav and zoom controls
 LARGE_GAP_PX = 100  # between zoom controls and undo/redo
+MARGIN_GUIDE_COLOR = QColor("#00bcd4")  # cyan
 
 
 class _ClickableLabel(QLabel):
@@ -39,6 +41,46 @@ class _ClickableLabel(QLabel):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         self.clicked.emit()
         super().mousePressEvent(event)
+
+
+class _Spinner(QWidget):
+    """A small circular indefinite progress indicator, shown briefly over
+    the preview when navigating to a sheet that hasn't been prefetched."""
+
+    def __init__(self, parent: QWidget) -> None:
+        super().__init__(parent)
+        self._angle = 0
+        self._timer = QTimer(self)
+        self._timer.timeout.connect(self._advance)
+        self.setFixedSize(32, 32)
+        self.hide()
+
+    def start(self) -> None:
+        self.raise_()
+        self.show()
+        self._timer.start(30)
+
+    def stop(self) -> None:
+        self._timer.stop()
+        self.hide()
+
+    def _advance(self) -> None:
+        self._angle = (self._angle + 30) % 360
+        self.update()
+
+    def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(QColor(120, 120, 120))
+        pen.setWidth(3)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        rect = self.rect().adjusted(4, 4, -4, -4)
+        painter.translate(rect.center())
+        painter.rotate(self._angle)
+        painter.translate(-rect.center())
+        painter.drawArc(rect, 0, 270 * 16)
+        painter.end()
 
 
 class PreviewPanel(QWidget):
@@ -69,6 +111,9 @@ class PreviewPanel(QWidget):
         self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
         self.view.setVisible(False)
         layout.addWidget(self.view, 1)
+
+        self._margin_guide_items: list[QGraphicsRectItem] = []
+        self._spinner = _Spinner(self.view.viewport())
 
         toolbar = QHBoxLayout()
         self.prev_btn = QPushButton("◀︎")
@@ -173,9 +218,45 @@ class PreviewPanel(QWidget):
     def clear(self) -> None:
         self._loaded = False
         self.pixmap_item.setPixmap(QPixmap())
+        self.set_margin_guides([])
         self.drop_hint.setVisible(True)
         self.view.setVisible(False)
         self.toolbar_widget.setVisible(False)
+
+    # ---- print-safe-margin guide overlay ------------------------------
+
+    def set_margin_guides(self, rects: list[QRectF]) -> None:
+        """Draw cyan, unfilled guide boxes at `rects` (in the same pixel
+        coordinate space as the current pixmap) on top of the preview.
+        This is purely a view aid -- never part of the composed PDF."""
+        for item in self._margin_guide_items:
+            self.scene.removeItem(item)
+        self._margin_guide_items = []
+        pen = QPen(MARGIN_GUIDE_COLOR)
+        pen.setWidth(2)
+        pen.setCosmetic(True)  # constant on-screen width regardless of zoom
+        for rect in rects:
+            item = self.scene.addRect(rect, pen)
+            item.setZValue(10)
+            self._margin_guide_items.append(item)
+
+    # ---- busy indicator ------------------------------------------------
+
+    def show_spinner(self) -> None:
+        self._spinner.start()
+
+    def hide_spinner(self) -> None:
+        self._spinner.stop()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._center_spinner()
+
+    def _center_spinner(self) -> None:
+        vp = self.view.viewport()
+        x = (vp.width() - self._spinner.width()) // 2
+        y = (vp.height() - self._spinner.height()) // 2
+        self._spinner.move(max(0, x), max(0, y))
 
     # ---- zoom --------------------------------------------------------
 

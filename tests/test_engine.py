@@ -14,6 +14,8 @@ from pdf2up.engine import (
     default_output_orientation,
     detect_source_orientation,
     fit_zoom,
+    margin_guide_boxes,
+    pane_boxes,
     pane_size_pt,
     sheet_size_pt,
 )
@@ -451,3 +453,21 @@ def test_max_page_size_pt_reflects_rotation(working: WorkingDocument):
     # rotating the (portrait) first page swaps its contribution, so the
     # max height across items should now come from a wider/shorter page
     assert rotated_h != unrotated_h or rotated_w != unrotated_w
+
+
+def test_margin_guide_boxes_are_inset_from_pane_boxes():
+    settings = CompositionSettings()
+    panes = pane_boxes(settings)
+    guides = margin_guide_boxes(settings, margin_mm=8.0)
+    assert len(guides) == len(panes)
+    margin_pt = 8.0 * (72.0 / 25.4)
+    for (px0, py0, px1, py1), (gx0, gy0, gx1, gy1) in zip(panes, guides):
+        assert gx0 == pytest.approx(px0 + margin_pt)
+        assert gy0 == pytest.approx(py0 + margin_pt)
+        assert gx1 == pytest.approx(px1 - margin_pt)
+        assert gy1 == pytest.approx(py1 - margin_pt)
+
+
+def test_margin_guide_boxes_match_pane_count_in_4up():
+    guides = margin_guide_boxes(CompositionSettings(mode="4up"))
+    assert len(guides) == 4

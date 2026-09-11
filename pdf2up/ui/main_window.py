@@ -1,6 +1,8 @@
 import copy
 
-from PySide6.QtCore import Qt
+import pymupdf
+from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -13,7 +15,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdf2up.engine import CompositionSettings, WorkingDocument, compose, default_output_orientation, fit_zoom
+from pdf2up.engine import (
+    CompositionSettings,
+    WorkingDocument,
+    compose,
+    default_output_orientation,
+    fit_zoom,
+    margin_guide_boxes,
+)
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.settings_store import SettingsStore
 from pdf2up.ui.controls_panel import ControlsPanel
@@ -21,7 +30,7 @@ from pdf2up.ui.page_strip_panel import PageStripPanel
 from pdf2up.ui.preview_panel import PreviewPanel
 from pdf2up.ui.undo_manager import UndoManager
 
-PREVIEW_PAGE_LIMIT = 4  # first 4 source pages -> up to 2 composed sheets (or 1, in 4-up mode)
+PREVIEW_RENDER_DPI = 120
 LARGE_DOC_PAGE_THRESHOLD = 20  # show a busy dialog for Save above this many pages
 
 
@@ -37,6 +46,10 @@ class MainWindow(QMainWindow):
         self._last_settings: CompositionSettings = CompositionSettings()
         self._slider_dragging = False
         self._suspend_undo = False  # true while applying a snapshot or auto-refitting zoom
+
+        self._composed: pymupdf.Document | None = None  # the full composed output, kept in sync live
+        self._current_sheet_index = 0
+        self._pixmap_cache: dict[int, QPixmap] = {}  # sheet index -> rendered pixmap (prefetch cache)
 
         central = QWidget()
         root = QVBoxLayout(central)
@@ -72,10 +85,13 @@ class MainWindow(QMainWindow):
         self.page_strip.before_mutation.connect(self._push_undo_snapshot)
         self.preview.undo_btn.clicked.connect(self._on_undo)
         self.preview.redo_btn.clicked.connect(self._on_redo)
+        self.preview.prev_btn.clicked.connect(self._on_prev_sheet)
+        self.preview.next_btn.clicked.connect(self._on_next_sheet)
 
         self.controls.profile_selected.connect(self._on_profile_selected)
         self.controls.save_profile_button.clicked.connect(self._on_save_profile_clicked)
         self.controls.delete_profile_button.clicked.connect(self._on_delete_profile_clicked)
+        self.controls.margin_guide_toggled.connect(self._on_margin_guide_toggled)
 
         self.undo_manager.changed.connect(self._update_undo_redo_buttons)
         self._update_undo_redo_buttons()
@@ -119,23 +135,111 @@ class MainWindow(QMainWindow):
         self._last_settings = copy.deepcopy(self.controls.settings())
         self._persist_last_used()
         self.page_strip.set_working(self.working)
+        self._current_sheet_index = 0
+        self._recompose(reset_view=True)
 
-        settings = self.controls.settings()
-        out = compose(self.working, settings, page_limit=PREVIEW_PAGE_LIMIT)
-        preview_pixmap = pymupdf_pixmap_to_qpixmap(out[0].get_pixmap(dpi=120))
-        out.close()
-        self.preview.load_pixmap(preview_pixmap)
-
-    # ---- live preview --------------------------------------------------
+    # ---- live preview: full-document composition + sheet navigation ------
 
     def _update_preview_live(self) -> None:
+        """A setting or the page list changed -- recompose the whole
+        document and redisplay the current sheet, preserving pan/zoom."""
+        self._recompose(reset_view=False)
+
+    def _recompose(self, reset_view: bool) -> None:
         if self.working is None:
             return
         settings = self.controls.settings()
-        out = compose(self.working, settings, page_limit=PREVIEW_PAGE_LIMIT)
-        preview_pixmap = pymupdf_pixmap_to_qpixmap(out[0].get_pixmap(dpi=120))
-        out.close()
-        self.preview.update_pixmap(preview_pixmap)
+        new_composed = compose(self.working, settings, page_limit=None)
+        if self._composed is not None:
+            self._composed.close()
+        self._composed = new_composed
+        self._pixmap_cache.clear()
+
+        total = self._composed.page_count
+        if reset_view:
+            self._current_sheet_index = 0
+        else:
+            self._current_sheet_index = max(0, min(self._current_sheet_index, total - 1))
+
+        self._show_current_sheet(reset_view=reset_view)
+        self._update_nav_buttons()
+
+    def _show_current_sheet(self, reset_view: bool) -> None:
+        if self._composed is None or self._composed.page_count == 0:
+            return
+        index = self._current_sheet_index
+        pixmap = self._pixmap_cache.get(index)
+        if pixmap is None:
+            self.preview.show_spinner()
+            QApplication.processEvents()
+            pixmap = self._render_sheet_pixmap(index)
+            self._pixmap_cache[index] = pixmap
+            self.preview.hide_spinner()
+
+        if reset_view:
+            self.preview.load_pixmap(pixmap)
+        else:
+            self.preview.update_pixmap(pixmap)
+
+        self._update_margin_guides()
+        self._schedule_prefetch(index)
+
+    def _render_sheet_pixmap(self, index: int) -> QPixmap:
+        assert self._composed is not None
+        return pymupdf_pixmap_to_qpixmap(self._composed[index].get_pixmap(dpi=PREVIEW_RENDER_DPI))
+
+    def _schedule_prefetch(self, index: int) -> None:
+        """Buffer-compose the adjacent sheets in the background (deferred
+        to the next event-loop iteration so it doesn't delay showing the
+        current one) so Prev/Next usually feels instant; a rapid burst of
+        navigation that outpaces this just falls back to the synchronous
+        spinner path in _show_current_sheet."""
+        if self._composed is None:
+            return
+        for neighbor in (index - 1, index + 1):
+            if 0 <= neighbor < self._composed.page_count and neighbor not in self._pixmap_cache:
+                QTimer.singleShot(0, lambda n=neighbor: self._prefetch(n))
+
+    def _prefetch(self, index: int) -> None:
+        if self._composed is None or index in self._pixmap_cache:
+            return
+        if not (0 <= index < self._composed.page_count):
+            return
+        self._pixmap_cache[index] = self._render_sheet_pixmap(index)
+
+    def _on_prev_sheet(self) -> None:
+        if self._current_sheet_index > 0:
+            self._current_sheet_index -= 1
+            self._show_current_sheet(reset_view=False)
+            self._update_nav_buttons()
+
+    def _on_next_sheet(self) -> None:
+        if self._composed is not None and self._current_sheet_index < self._composed.page_count - 1:
+            self._current_sheet_index += 1
+            self._show_current_sheet(reset_view=False)
+            self._update_nav_buttons()
+
+    def _update_nav_buttons(self) -> None:
+        total = self._composed.page_count if self._composed is not None else 0
+        self.preview.prev_btn.setEnabled(self._current_sheet_index > 0)
+        self.preview.next_btn.setEnabled(self._current_sheet_index < total - 1)
+
+    # ---- print-safe-margin guide overlay --------------------------------
+
+    def _on_margin_guide_toggled(self, _checked: bool) -> None:
+        self._update_margin_guides()
+
+    def _update_margin_guides(self) -> None:
+        if not self.controls.show_margin_checkbox.isChecked() or self.working is None:
+            self.preview.set_margin_guides([])
+            return
+        settings = self.controls.settings()
+        scale = PREVIEW_RENDER_DPI / 72.0
+        rects = [
+            QRectF(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale)
+            for x0, y0, x1, y1 in margin_guide_boxes(settings)
+        ]
+        self.preview.set_margin_guides(rects)
 
     def _refit_zoom(self) -> None:
         """A control that changes pane geometry (sheet size/orientation/
@@ -267,15 +371,21 @@ class MainWindow(QMainWindow):
 
     def save_to(self, path: str) -> None:
         assert self.working is not None
-        settings = self.controls.settings()
+        # _composed already holds the full, up-to-date document (kept in
+        # sync by _recompose on every settings/page-list change) -- reuse
+        # it instead of composing again, so Save always matches exactly
+        # what the preview is showing.
+        if self._composed is None:
+            self._recompose(reset_view=False)
+        assert self._composed is not None
 
-        # compose()/save() are synchronous and block the event loop -- a
-        # real determinate/cancelable progress bar would need composition
-        # split into a background thread. For now, at least show a busy
-        # indicator for larger documents so the app doesn't look frozen.
+        # save() is synchronous and blocks the event loop -- a real
+        # determinate/cancelable progress bar would need it split into a
+        # background thread. For now, at least show a busy indicator for
+        # larger documents so the app doesn't look frozen.
         progress = None
         if self.working.page_count > LARGE_DOC_PAGE_THRESHOLD:
-            progress = QProgressDialog("Composing PDF…", None, 0, 0, self)
+            progress = QProgressDialog("Saving PDF…", None, 0, 0, self)
             progress.setWindowModality(Qt.WindowModality.WindowModal)
             progress.setMinimumDuration(0)
             progress.setCancelButton(None)
@@ -283,9 +393,7 @@ class MainWindow(QMainWindow):
             QApplication.processEvents()
 
         try:
-            out = compose(self.working, settings, page_limit=None)
-            out.save(path)
-            out.close()
+            self._composed.save(path)
         except Exception as exc:
             QMessageBox.critical(self, "Couldn't save PDF", f"{path}\n\n{exc}")
         finally:
