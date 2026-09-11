@@ -19,7 +19,7 @@ from PySide6.QtCore import QSettings
 from pdf2up.engine import CompositionSettings, OffsetXY
 
 ORG_NAME = "pdf2up"
-APP_NAME = "PDF 2-up"
+APP_NAME = "PDF Compositor"
 
 _LAST_USED_KEY = "last_used_settings"
 _PROFILES_KEY = "profiles"

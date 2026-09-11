@@ -1,4 +1,4 @@
-# PDF 2-up
+# PDF Compositor
 
 An app for composing a PDF print-out in 2-up (or 4-up) layout.
 
@@ -17,9 +17,9 @@ python main.py
 ```bash
 source .venv/bin/activate
 pip install pyinstaller  # first time only
-pyinstaller --windowed --name "PDF 2-up" --noconfirm main.py
+pyinstaller --windowed --name "PDF Compositor" --noconfirm main.py
 ```
 
-The bundle is written to `dist/PDF 2-up.app`.
+The bundle is written to `dist/PDF Compositor.app`.
 
 See `PLAN.md` for the current work-package backlog.

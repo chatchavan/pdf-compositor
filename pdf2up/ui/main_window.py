@@ -28,7 +28,7 @@ LARGE_DOC_PAGE_THRESHOLD = 20  # show a busy dialog for Save above this many pag
 class MainWindow(QMainWindow):
     def __init__(self, settings_store: SettingsStore | None = None) -> None:
         super().__init__()
-        self.setWindowTitle("PDF 2-up")
+        self.setWindowTitle("PDF Compositor")
         self.resize(1280, 860)
 
         self.working: WorkingDocument | None = None

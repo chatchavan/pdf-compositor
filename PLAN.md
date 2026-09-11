@@ -1,4 +1,4 @@
-# PDF 2-up — Work Plan
+# PDF Compositor — Work Plan
 
 Consolidated backlog. Update checkboxes as work lands; keep this file as the
 single source of truth for "what's next" across sessions.
@@ -77,7 +77,7 @@ single source of truth for "what's next" across sessions.
       need composition moved to a background thread, not done here.
 
 - [x] WP13 — Packaged as a `.app` via PyInstaller (`pyinstaller --windowed
-      --name "PDF 2-up" --noconfirm main.py`, documented in README.md).
+      --name "PDF Compositor" --noconfirm main.py`, documented in README.md).
       Verified: the build completes cleanly, the bundle contains the
       compiled PyMuPDF (`libmupdf.dylib`, `_mupdf.so`) and PyObjC
       (`_AppKit`/`_Foundation`/`_objc`) extensions, and the built binary
