@@ -1,0 +1,99 @@
+import pytest
+from PySide6.QtCore import QSettings
+
+from pdf2up.engine import CompositionSettings, OffsetXY
+from pdf2up.settings_store import SettingsStore
+
+
+@pytest.fixture()
+def store(tmp_path) -> SettingsStore:
+    # An ini-file-backed QSettings so tests never touch real user prefs.
+    qsettings = QSettings(str(tmp_path / "test_settings.ini"), QSettings.Format.IniFormat)
+    return SettingsStore(qsettings)
+
+
+def test_load_last_used_is_none_when_nothing_saved(store: SettingsStore):
+    assert store.load_last_used() is None
+
+
+def test_save_and_load_last_used_roundtrips(store: SettingsStore):
+    settings = CompositionSettings(
+        sheet_size="A3",
+        orientation="portrait",
+        mode="4up",
+        zoom=0.42,
+        gap_cm=1.5,
+        offset_mode="odd_even",
+        unified_offset=OffsetXY(x_cm=1.0, y_cm=2.0),
+        odd_offset=OffsetXY(x_cm=-1.0),
+        even_offset=OffsetXY(y_cm=3.0),
+    )
+    store.save_last_used(settings)
+    loaded = store.load_last_used()
+    assert loaded == settings
+
+
+def test_list_profile_names_empty_initially(store: SettingsStore):
+    assert store.list_profile_names() == []
+
+
+def test_save_list_load_profile_roundtrips(store: SettingsStore):
+    settings = CompositionSettings(sheet_size="A3", mode="4up", zoom=0.5)
+    store.save_profile("Booklet A3", settings)
+
+    assert store.list_profile_names() == ["Booklet A3"]
+    loaded = store.load_profile("Booklet A3")
+    assert loaded == settings
+
+
+def test_load_profile_returns_none_for_unknown_name(store: SettingsStore):
+    assert store.load_profile("nope") is None
+
+
+def test_multiple_profiles_are_independent(store: SettingsStore):
+    a = CompositionSettings(zoom=0.3)
+    b = CompositionSettings(zoom=0.9)
+    store.save_profile("A", a)
+    store.save_profile("B", b)
+
+    assert store.list_profile_names() == ["A", "B"]
+    assert store.load_profile("A").zoom == 0.3
+    assert store.load_profile("B").zoom == 0.9
+
+
+def test_saving_profile_with_same_name_overwrites(store: SettingsStore):
+    store.save_profile("X", CompositionSettings(zoom=0.3))
+    store.save_profile("X", CompositionSettings(zoom=0.7))
+    assert store.list_profile_names() == ["X"]
+    assert store.load_profile("X").zoom == 0.7
+
+
+def test_delete_profile_removes_it(store: SettingsStore):
+    store.save_profile("Temp", CompositionSettings())
+    assert store.list_profile_names() == ["Temp"]
+    store.delete_profile("Temp")
+    assert store.list_profile_names() == []
+    assert store.load_profile("Temp") is None
+
+
+def test_delete_unknown_profile_is_a_no_op(store: SettingsStore):
+    store.save_profile("Keep", CompositionSettings())
+    store.delete_profile("does-not-exist")
+    assert store.list_profile_names() == ["Keep"]
+
+
+def test_profiles_and_last_used_are_independent(store: SettingsStore):
+    store.save_last_used(CompositionSettings(zoom=0.6))
+    store.save_profile("P", CompositionSettings(zoom=0.9))
+    assert store.load_last_used().zoom == 0.6
+    assert store.load_profile("P").zoom == 0.9
+
+
+def test_store_persists_across_instances_sharing_the_same_backing_file(tmp_path):
+    path = str(tmp_path / "shared.ini")
+    store1 = SettingsStore(QSettings(path, QSettings.Format.IniFormat))
+    store1.save_profile("Persisted", CompositionSettings(zoom=0.33))
+
+    store2 = SettingsStore(QSettings(path, QSettings.Format.IniFormat))
+    assert store2.list_profile_names() == ["Persisted"]
+    assert store2.load_profile("Persisted").zoom == 0.33

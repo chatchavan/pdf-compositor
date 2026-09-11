@@ -5,6 +5,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QMainWindow,
     QMessageBox,
     QProgressDialog,
@@ -14,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from pdf2up.engine import CompositionSettings, WorkingDocument, compose, default_output_orientation, fit_zoom
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
+from pdf2up.settings_store import SettingsStore
 from pdf2up.ui.controls_panel import ControlsPanel
 from pdf2up.ui.page_strip_panel import PageStripPanel
 from pdf2up.ui.preview_panel import PreviewPanel
@@ -24,13 +26,14 @@ LARGE_DOC_PAGE_THRESHOLD = 20  # show a busy dialog for Save above this many pag
 
 
 class MainWindow(QMainWindow):
-    def __init__(self) -> None:
+    def __init__(self, settings_store: SettingsStore | None = None) -> None:
         super().__init__()
         self.setWindowTitle("PDF 2-up")
         self.resize(1280, 860)
 
         self.working: WorkingDocument | None = None
         self.undo_manager = UndoManager()
+        self.settings_store = settings_store if settings_store is not None else SettingsStore()
         self._last_settings: CompositionSettings = CompositionSettings()
         self._slider_dragging = False
         self._suspend_undo = False  # true while applying a snapshot or auto-refitting zoom
@@ -69,8 +72,21 @@ class MainWindow(QMainWindow):
         self.page_strip.undo_btn.clicked.connect(self._on_undo)
         self.page_strip.redo_btn.clicked.connect(self._on_redo)
 
+        self.controls.profile_selected.connect(self._on_profile_selected)
+        self.controls.save_profile_button.clicked.connect(self._on_save_profile_clicked)
+        self.controls.delete_profile_button.clicked.connect(self._on_delete_profile_clicked)
+
         self.undo_manager.changed.connect(self._update_undo_redo_buttons)
         self._update_undo_redo_buttons()
+
+        # Restore last-used settings (if any) before any file is loaded --
+        # loading a file will still auto-detect orientation and refit zoom
+        # for that file's own pages on top of this baseline.
+        restored = self.settings_store.load_last_used()
+        if restored is not None:
+            self.controls.apply_settings(restored)
+            self._last_settings = copy.deepcopy(restored)
+        self.controls.set_profile_names(self.settings_store.list_profile_names())
 
     # ---- file loading ------------------------------------------------
 
@@ -100,6 +116,7 @@ class MainWindow(QMainWindow):
         self._suspend_undo = False
 
         self._last_settings = copy.deepcopy(self.controls.settings())
+        self._persist_last_used()
         self.page_strip.set_working(self.working)
 
         settings = self.controls.settings()
@@ -134,6 +151,7 @@ class MainWindow(QMainWindow):
         self._suspend_undo = was_suspended
         if not was_suspended:
             self._last_settings = copy.deepcopy(self.controls.settings())
+            self._persist_last_used()
 
     # ---- settings changes / undo commit --------------------------------
 
@@ -151,13 +169,15 @@ class MainWindow(QMainWindow):
         self._maybe_commit_settings_change()
 
     def _maybe_commit_settings_change(self) -> None:
-        if self.working is None or self._suspend_undo:
+        if self._suspend_undo:
             return
         new_settings = self.controls.settings()
         if new_settings == self._last_settings:
             return
-        self.undo_manager.push(self.working.items, self._last_settings)
+        if self.working is not None:
+            self.undo_manager.push(self.working.items, self._last_settings)
         self._last_settings = copy.deepcopy(new_settings)
+        self._persist_last_used()
 
     # ---- undo/redo -------------------------------------------------------
 
@@ -187,11 +207,51 @@ class MainWindow(QMainWindow):
         self.controls.apply_settings(snapshot.settings)
         self._last_settings = copy.deepcopy(snapshot.settings)
         self._suspend_undo = False
+        self._persist_last_used()
         self.page_strip.refresh()
         self._update_preview_live()
 
     def _update_undo_redo_buttons(self) -> None:
         self.page_strip.set_undo_redo_enabled(self.undo_manager.can_undo, self.undo_manager.can_redo)
+
+    # ---- settings persistence / profiles --------------------------------
+
+    def _persist_last_used(self) -> None:
+        self.settings_store.save_last_used(self._last_settings)
+
+    def _on_profile_selected(self, name: str) -> None:
+        settings = self.settings_store.load_profile(name)
+        if settings is None:
+            return
+        if self.working is not None:
+            self.undo_manager.push(self.working.items, self._last_settings)
+        self._suspend_undo = True
+        self.controls.apply_settings(settings)
+        self._suspend_undo = False
+        self._last_settings = copy.deepcopy(settings)
+        self._persist_last_used()
+        self._update_preview_live()
+
+    def _on_save_profile_clicked(self) -> None:
+        name, ok = QInputDialog.getText(self, "Save Profile", "Profile name:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        self.settings_store.save_profile(name, self.controls.settings())
+        self.controls.set_profile_names(self.settings_store.list_profile_names())
+        self.controls.profile_combo.setCurrentText(name)
+
+    def _on_delete_profile_clicked(self) -> None:
+        name = self.controls.profile_combo.currentText()
+        if name == "(none)":
+            return
+        self.settings_store.delete_profile(name)
+        self.controls.set_profile_names(self.settings_store.list_profile_names())
+
+    def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self._maybe_commit_settings_change()
+        self._persist_last_used()
+        super().closeEvent(event)
 
     # ---- save --------------------------------------------------------
 

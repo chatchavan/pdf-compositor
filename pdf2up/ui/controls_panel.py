@@ -62,10 +62,22 @@ class ControlsPanel(QWidget):
     changed = Signal()  # any setting changed -> live preview should update
     layout_changed = Signal()  # sheet size/orientation/mode changed -> zoom may need refitting
     save_clicked = Signal()
+    profile_selected = Signal(str)  # user picked a saved profile from the dropdown
 
     def __init__(self) -> None:
         super().__init__()
         layout = QVBoxLayout(self)
+
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(QLabel("Profile"))
+        self.profile_combo = QComboBox()
+        self.profile_combo.addItem("(none)")
+        profile_row.addWidget(self.profile_combo, 1)
+        self.save_profile_button = QPushButton("Save…")
+        self.delete_profile_button = QPushButton("Delete")
+        profile_row.addWidget(self.save_profile_button)
+        profile_row.addWidget(self.delete_profile_button)
+        layout.addLayout(profile_row)
 
         output_row = QHBoxLayout()
         output_row.addWidget(QLabel("Output"))
@@ -147,6 +159,25 @@ class ControlsPanel(QWidget):
         self.even_offset.changed.connect(self.changed)
         self.reset_settings_button.clicked.connect(self._on_reset_settings)
         self.save_button.clicked.connect(self.save_clicked)
+        self.profile_combo.activated.connect(self._on_profile_activated)
+
+    def _on_profile_activated(self, index: int) -> None:
+        """`activated` (unlike `currentTextChanged`) only fires on real user
+        interaction, so this never re-fires from `set_profile_names`
+        refreshing the list programmatically."""
+        name = self.profile_combo.itemText(index)
+        if name == "(none)":
+            return
+        self.profile_selected.emit(name)
+
+    def set_profile_names(self, names: list[str]) -> None:
+        current = self.profile_combo.currentText()
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.clear()
+        self.profile_combo.addItem("(none)")
+        self.profile_combo.addItems(names)
+        self.profile_combo.setCurrentText(current if current in names else "(none)")
+        self.profile_combo.blockSignals(False)
 
     def _emit_layout_changed(self, *_args) -> None:
         self.changed.emit()

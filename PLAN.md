@@ -86,10 +86,20 @@ single source of truth for "what's next" across sessions.
       sandbox has no real display to click through it) or code-signing/
       notarization for distribution outside this Mac.
 
-All planned work packages (WP0–WP13) are now done. Remaining items are
-explicitly deferred (see below) or new requests to be added as they come in.
+- [x] Last-used settings auto-restore + named, savable/loadable profiles
+      (`pdf2up/settings_store.py`, unit-tested): `SettingsStore` persists a
+      JSON-encoded `CompositionSettings` via `QSettings` (per-user prefs,
+      not a repo file). A new "Profile" row in the controls panel holds a
+      dropdown of saved profiles plus Save…/Delete buttons. The last-used
+      settings are restored on startup (before any file is loaded) and
+      re-persisted on every settled settings change and on quit; loading a
+      file still runs its own orientation-detect/fit-zoom on top of that
+      baseline, same as before. Loading a profile pushes its own undo
+      entry, consistent with every other settings change. Verified with an
+      11-test unit suite (using a temp-file-backed `QSettings` so tests
+      never touch real user prefs) plus a headless UI smoke test covering
+      restore-across-sessions, save/load/delete via the dropdown, and undo
+      of a profile load.
 
-## Backlog (explicitly deferred — see `CLAUDE.md` "Future work")
-
-- [ ] Last-used-settings auto-restore + named, savable/loadable settings
-      profiles. Keep settings as a serializable model so this drops in later.
+All planned work packages (WP0–WP13) and the settings/profiles backlog item
+are now done. New requests should be added here as they come in.
