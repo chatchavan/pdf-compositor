@@ -14,10 +14,7 @@ class MainWindow(QMainWindow):
     """Note: the page strip (bottom) is currently a self-contained visual
     mock (see page_strip_panel.py) — its delete/hide/reorder/undo actions do
     not yet affect the real WorkingDocument or the preview. Wiring that up
-    is WP10. The preview also does not recompute live from the controls
-    panel yet (WP9) -- it just shows the initial composition of the loaded
-    file (with orientation auto-detected per WP8) so its zoom/pan behavior
-    can be reviewed independently.
+    is WP10.
     """
 
     def __init__(self) -> None:
@@ -47,6 +44,7 @@ class MainWindow(QMainWindow):
 
         self.preview.open_requested.connect(self._open_dialog)
         self.preview.file_dropped.connect(self._load)
+        self.controls.changed.connect(self._update_preview_live)
         self.controls.save_clicked.connect(self._save_dialog)
 
     def _open_dialog(self) -> None:
@@ -60,7 +58,9 @@ class MainWindow(QMainWindow):
         self.working = WorkingDocument(path)
 
         source_orientation = self.working.detect_source_orientation()
+        self.controls.blockSignals(True)  # avoid a redundant live-preview render before load_pixmap below
         self.controls.set_orientation(default_output_orientation(source_orientation))
+        self.controls.blockSignals(False)
 
         mock_items = []
         for i, item in enumerate(self.working.items):
@@ -72,7 +72,19 @@ class MainWindow(QMainWindow):
         out = compose(self.working, settings, page_limit=PREVIEW_PAGE_LIMIT)
         preview_pixmap = pymupdf_pixmap_to_qpixmap(out[0].get_pixmap(dpi=120))
         out.close()
-        self.preview.set_preview_pixmap(preview_pixmap)
+        self.preview.load_pixmap(preview_pixmap)
+
+    def _update_preview_live(self) -> None:
+        """A control changed (zoom/gap/offset/sheet-size/orientation) —
+        recompute and swap the preview image without resetting the user's
+        current zoom/pan in the preview pane."""
+        if self.working is None:
+            return
+        settings = self.controls.settings()
+        out = compose(self.working, settings, page_limit=PREVIEW_PAGE_LIMIT)
+        preview_pixmap = pymupdf_pixmap_to_qpixmap(out[0].get_pixmap(dpi=120))
+        out.close()
+        self.preview.update_pixmap(preview_pixmap)
 
     def _save_dialog(self) -> None:
         if self.working is None:

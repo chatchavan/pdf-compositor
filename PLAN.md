@@ -32,11 +32,18 @@ single source of truth for "what's next" across sessions.
       `detect_source_orientation`/`default_output_orientation` (majority
       vote, mirrored) called from `MainWindow._load`. Unit-tested; the
       preview panel still doesn't recompute live off this yet (WP9).
+- [x] WP9 — Preview pane rebuilt on `QGraphicsView`/`QGraphicsScene`
+      (`pdf2up/ui/preview_panel.py`): fit-to-page default, zoom in/out/fit
+      buttons, click-and-drag panning (`ScrollHandDrag`). Live recompute is
+      wired from `ControlsPanel.changed` (`MainWindow._update_preview_live`)
+      via `update_pixmap()`, which swaps the displayed image without
+      touching the view's transform/scrollbars — only a fresh file load
+      (`load_pixmap()`) resets to fit. Verified with a smoke-test assertion
+      that zoom level and scrollbar position are bit-identical before/after
+      a slider change, plus before/after screenshots.
 
 ## In progress / next
 
-- [ ] WP9 — Real zoom/pan for the preview (likely `QGraphicsView`), fit-to-page
-      default, pan state preserved across unrelated control changes.
 - [ ] WP10 — Real page-list behaviors on `WorkingDocument`: drag-to-reorder,
       multi-select semantics (as specified above), hide-vs-delete (hidden
       pages compose as an empty half, stay reversible; deleted blanks remove
