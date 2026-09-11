@@ -70,3 +70,4 @@ single source of truth for "what's next" across sessions.
 - [ ] Last-used-settings auto-restore + named, savable/loadable settings
       profiles. Keep settings as a serializable model so this drops in later.
 - [ ] Multi-file / batch processing.
+- [ ] A 4-up mode (four source pages per sheet, not just two).

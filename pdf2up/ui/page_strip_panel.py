@@ -11,9 +11,10 @@ import copy
 from dataclasses import dataclass
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
@@ -22,7 +23,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from pdf2up.ui.sf_symbols import sf_symbol_icon
+from pdf2up.ui.sf_symbols import sf_symbol_pixmap, themed_sf_symbol_icon
+
+OVERLAY_DIM_ALPHA = 130  # whiten the thumbnail a bit so the eye.slash overlay reads clearly
 
 THUMB_SIZE = QSize(70, 96)
 ITEM_ID_ROLE = Qt.ItemDataRole.UserRole
@@ -34,6 +37,28 @@ class MockPageItem:
     number: int | None  # original source page number (content items only)
     pixmap: QPixmap | None  # rendered thumbnail; None for blank items
     hidden: bool = False
+
+
+def _overlay_hidden(base: QPixmap) -> QPixmap:
+    """Dim `base` slightly and draw the eye.slash symbol centered on top,
+    preserving the original thumbnail (and its proportions) underneath."""
+    result = QPixmap(base.size())
+    result.setDevicePixelRatio(base.devicePixelRatio())
+    result.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(result)
+    painter.drawPixmap(0, 0, base)
+    painter.fillRect(result.rect(), QColor(255, 255, 255, OVERLAY_DIM_ALPHA))
+    # Fixed dark tint (not theme-adaptive): this sits on a whitened page
+    # thumbnail, not on app chrome, so it needs to stay legible against a
+    # light background regardless of the app's light/dark mode.
+    overlay_size = int(min(base.width(), base.height()) * 0.5)
+    overlay = sf_symbol_pixmap("eye.slash", point_size=max(1, overlay_size // 2))
+    if overlay is not None:
+        x = (base.width() - overlay.width()) // 2
+        y = (base.height() - overlay.height()) // 2
+        painter.drawPixmap(x, y, overlay)
+    painter.end()
+    return result
 
 
 class _ReorderableList(QListWidget):
@@ -83,13 +108,16 @@ class PageStripPanel(QWidget):
         undo_redo_row.addWidget(self.redo_btn)
         self.reset_btn = QPushButton("Reset")
 
+        # Cap every button's width at whatever "Reset" naturally needs —
+        # the widest label in this column — instead of a large fixed guess.
+        target_width = self.reset_btn.sizeHint().width()
         for btn in (self.insert_btn, self.action_btn, self.reset_btn):
-            btn.setFixedWidth(150)
+            btn.setFixedWidth(target_width)
+        half_width = (target_width - undo_redo_row.spacing()) // 2
+        self.undo_btn.setFixedWidth(half_width)
+        self.redo_btn.setFixedWidth(half_width)
 
-        undo_icon = sf_symbol_icon("arrow.uturn.backward")
-        redo_icon = sf_symbol_icon("arrow.uturn.forward")
-        self.undo_btn.setIcon(undo_icon) if undo_icon is not None else self.undo_btn.setText("Undo")
-        self.redo_btn.setIcon(redo_icon) if redo_icon is not None else self.redo_btn.setText("Redo")
+        self._set_undo_redo_icons()
 
         button_col.addWidget(self.insert_btn)
         button_col.addWidget(self.action_btn)
@@ -105,8 +133,22 @@ class PageStripPanel(QWidget):
         self.redo_btn.clicked.connect(self.redo)
         self.reset_btn.clicked.connect(self.reset)
 
+        app = QApplication.instance()
+        if app is not None:
+            app.paletteChanged.connect(self._on_palette_changed)
+
         self._update_action_button()
         self._update_undo_redo_enabled()
+
+    def _set_undo_redo_icons(self) -> None:
+        undo_icon = themed_sf_symbol_icon("arrow.uturn.backward")
+        redo_icon = themed_sf_symbol_icon("arrow.uturn.forward")
+        self.undo_btn.setIcon(undo_icon) if undo_icon is not None else self.undo_btn.setText("Undo")
+        self.redo_btn.setIcon(redo_icon) if redo_icon is not None else self.redo_btn.setText("Redo")
+
+    def _on_palette_changed(self, *_args) -> None:
+        self._set_undo_redo_icons()
+        self._refresh()
 
     # ---- data plumbing --------------------------------------------------
 
@@ -133,18 +175,17 @@ class PageStripPanel(QWidget):
         for item in self.items:
             list_item = QListWidgetItem()
             if item.kind == "content" and item.pixmap is not None:
-                list_item.setIcon(QIcon(item.pixmap))
+                base_pix = item.pixmap
                 list_item.setText("" if item.hidden else str(item.number))
             else:
-                blank_pix = QPixmap(THUMB_SIZE)
-                blank_pix.fill(QColor("white"))
-                list_item.setIcon(QIcon(blank_pix))
+                base_pix = QPixmap(THUMB_SIZE)
+                base_pix.fill(QColor("white"))
                 list_item.setText("")
             if item.hidden:
+                list_item.setIcon(QIcon(_overlay_hidden(base_pix)))
                 list_item.setBackground(QColor("#c9c9c9"))
-                eye_icon = sf_symbol_icon("eye.slash", point_size=28)
-                if eye_icon is not None:
-                    list_item.setIcon(eye_icon)
+            else:
+                list_item.setIcon(QIcon(base_pix))
             list_item.setData(ITEM_ID_ROLE, id(item))
             self.list_widget.addItem(list_item)
         self.list_widget.blockSignals(False)
@@ -176,10 +217,10 @@ class PageStripPanel(QWidget):
             self.action_btn.setText("−")  # "-"
             return
         if anchor.hidden:
-            icon = sf_symbol_icon("eye")
+            icon = themed_sf_symbol_icon("eye")
             self.action_btn.setIcon(icon) if icon is not None else self.action_btn.setText("Unhide")
             return
-        icon = sf_symbol_icon("eye.slash")
+        icon = themed_sf_symbol_icon("eye.slash")
         self.action_btn.setIcon(icon) if icon is not None else self.action_btn.setText("Hide")
 
     def _on_insert(self) -> None:

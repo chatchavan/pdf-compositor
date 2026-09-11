@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from PySide6.QtGui import QIcon, QPixmap
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtWidgets import QApplication
 
 try:
     from AppKit import NSBitmapImageRep, NSImage, NSPNGFileType
@@ -48,4 +50,42 @@ def sf_symbol_pixmap(name: str, point_size: int = 20) -> QPixmap | None:
 
 def sf_symbol_icon(name: str, point_size: int = 20) -> QIcon | None:
     pixmap = sf_symbol_pixmap(name, point_size)
+    return QIcon(pixmap) if pixmap is not None else None
+
+
+def tint_pixmap(pixmap: QPixmap, color: QColor) -> QPixmap:
+    """Recolor a monochrome, alpha-masked icon (the SF Symbol PNGs are pure
+    black with an anti-aliased alpha channel) to `color`, keeping its shape.
+    Same technique AppKit/UIKit use for "template" images."""
+    if pixmap.isNull():
+        return pixmap
+    tinted = QPixmap(pixmap.size())
+    tinted.setDevicePixelRatio(pixmap.devicePixelRatio())
+    tinted.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(tinted)
+    painter.drawPixmap(0, 0, pixmap)
+    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+    painter.fillRect(tinted.rect(), color)
+    painter.end()
+    return tinted
+
+
+def current_icon_color() -> QColor:
+    """The color template icons should render in for the current app
+    palette (adapts automatically for light/dark mode)."""
+    app = QApplication.instance()
+    if app is not None:
+        return app.palette().color(QPalette.ColorRole.WindowText)
+    return QColor(Qt.GlobalColor.black)
+
+
+def themed_sf_symbol_pixmap(name: str, point_size: int = 20, color: QColor | None = None) -> QPixmap | None:
+    pixmap = sf_symbol_pixmap(name, point_size)
+    if pixmap is None:
+        return None
+    return tint_pixmap(pixmap, color or current_icon_color())
+
+
+def themed_sf_symbol_icon(name: str, point_size: int = 20, color: QColor | None = None) -> QIcon | None:
+    pixmap = themed_sf_symbol_pixmap(name, point_size, color)
     return QIcon(pixmap) if pixmap is not None else None
