@@ -1,4 +1,6 @@
 import copy
+import logging
+from pathlib import Path
 
 import pymupdf
 from PySide6.QtCore import QRectF, QSizeF, Qt, QTimer
@@ -17,8 +19,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf2up.autosave_store import autosave_filename, cleanup_old_autosaves, default_autosave_dir
 from pdf2up.engine import (
     CompositionSettings,
+    PageItem,
     WorkingDocument,
     compose,
     default_output_orientation,
@@ -32,6 +36,8 @@ from pdf2up.ui.controls_panel import ControlsPanel
 from pdf2up.ui.page_strip_panel import PageStripPanel
 from pdf2up.ui.preview_panel import PreviewPanel
 from pdf2up.ui.undo_manager import UndoManager
+
+log = logging.getLogger(__name__)
 
 PREVIEW_RENDER_DPI = 120
 LARGE_DOC_PAGE_THRESHOLD = 20  # show a busy dialog for Save above this many pages
@@ -54,6 +60,17 @@ class MainWindow(QMainWindow):
         self._composed: pymupdf.Document | None = None  # the full composed output, kept in sync live
         self._current_sheet_index = 0
         self._pixmap_cache: dict[int, QPixmap] = {}  # sheet index -> rendered pixmap (prefetch cache)
+        # (settings, page items) as of the last explicit "Save ... PDF..." --
+        # a Print that matches this exactly is skipped by the printed-but-
+        # unsaved autosave, since an explicit save already covers it.
+        self._last_saved_state: tuple[CompositionSettings, list[PageItem]] | None = None
+
+        try:
+            removed = cleanup_old_autosaves(default_autosave_dir())
+            if removed:
+                log.info("Removed %d stale printed-but-unsaved autosave(s)", removed)
+        except OSError:
+            log.warning("Couldn't clean up printed-but-unsaved autosaves", exc_info=True)
 
         central = QWidget()
         root = QVBoxLayout(central)
@@ -397,6 +414,7 @@ class MainWindow(QMainWindow):
 
         try:
             self._composed.save(path)
+            self._last_saved_state = (copy.deepcopy(self.controls.settings()), copy.deepcopy(self.working.items))
         except Exception as exc:
             QMessageBox.critical(self, "Couldn't save PDF", f"{path}\n\n{exc}")
         finally:
@@ -434,6 +452,31 @@ class MainWindow(QMainWindow):
             self._render_composed_to_printer(printer)
         except Exception as exc:
             QMessageBox.critical(self, "Couldn't print", str(exc))
+            return
+
+        self._maybe_autosave_printed()
+
+    def _maybe_autosave_printed(self) -> None:
+        """Best-effort disaster-recovery copy: a Print that was never
+        followed by an explicit Save is otherwise gone once the working
+        document changes or the app quits."""
+        if self.working is None or self._composed is None:
+            return
+        current_state = (self.controls.settings(), self.working.items)
+        if self._last_saved_state is not None and current_state == self._last_saved_state:
+            return
+        try:
+            directory = default_autosave_dir()
+            directory.mkdir(parents=True, exist_ok=True)
+            filename = autosave_filename(Path(self.working.source_path).stem)
+            target = directory / filename
+            n = 1
+            while target.exists():  # same-second collision -- disambiguate rather than overwrite
+                target = directory / f"{target.with_suffix('').name}-{n}{target.suffix}"
+                n += 1
+            self._composed.save(str(target))
+        except OSError:
+            log.warning("Couldn't autosave the printed-but-unsaved PDF", exc_info=True)
 
     def _render_composed_to_printer(self, printer: QPrinter) -> None:
         """Rasterizes each composed sheet via PyMuPDF (same path as the
