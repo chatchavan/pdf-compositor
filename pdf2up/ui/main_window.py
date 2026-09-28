@@ -1,10 +1,12 @@
 import copy
 
 import pymupdf
-from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import QRectF, QSizeF, Qt, QTimer
+from PySide6.QtGui import QPageLayout, QPageSize, QPainter, QPixmap
+from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -22,6 +24,7 @@ from pdf2up.engine import (
     default_output_orientation,
     fit_zoom,
     margin_guide_box,
+    sheet_size_pt,
 )
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.settings_store import SettingsStore
@@ -32,6 +35,7 @@ from pdf2up.ui.undo_manager import UndoManager
 
 PREVIEW_RENDER_DPI = 120
 LARGE_DOC_PAGE_THRESHOLD = 20  # show a busy dialog for Save above this many pages
+MAX_PRINT_RENDER_DPI = 300  # cap rasterization DPI regardless of printer's own resolution
 
 
 class MainWindow(QMainWindow):
@@ -76,6 +80,7 @@ class MainWindow(QMainWindow):
         self.controls.layout_changed.connect(self._refit_zoom)
         self.controls.open_clicked.connect(self._open_dialog)
         self.controls.save_clicked.connect(self._save_dialog)
+        self.controls.print_clicked.connect(self._print_dialog)
         self.controls.zoom_slider.sliderPressed.connect(self._on_slider_pressed)
         self.controls.zoom_slider.sliderReleased.connect(self._on_slider_released)
         self.controls.gap_slider.sliderPressed.connect(self._on_slider_pressed)
@@ -397,3 +402,53 @@ class MainWindow(QMainWindow):
         finally:
             if progress is not None:
                 progress.close()
+
+    # ---- print ---------------------------------------------------------
+
+    def _print_dialog(self) -> None:
+        if self.working is None:
+            QMessageBox.information(self, "No PDF loaded", "Open a PDF first.")
+            return
+        if self._composed is None:
+            self._recompose(reset_view=False)
+        assert self._composed is not None
+
+        settings = self.controls.settings()
+        sheet_w_pt, sheet_h_pt = sheet_size_pt(settings.sheet_size, settings.orientation)
+
+        pt_per_mm = 72.0 / 25.4
+        page_size_mm = QSizeF(sheet_w_pt / pt_per_mm, sheet_h_pt / pt_per_mm)
+
+        printer = QPrinter(QPrinter.PrinterMode.HighResolution)
+        printer.setFullPage(True)
+        printer.setPageSize(QPageSize(page_size_mm, QPageSize.Unit.Millimeter))
+        printer.setPageOrientation(
+            QPageLayout.Orientation.Landscape if sheet_w_pt > sheet_h_pt else QPageLayout.Orientation.Portrait
+        )
+
+        dialog = QPrintDialog(printer, self)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+
+        try:
+            self._render_composed_to_printer(printer)
+        except Exception as exc:
+            QMessageBox.critical(self, "Couldn't print", str(exc))
+
+    def _render_composed_to_printer(self, printer: QPrinter) -> None:
+        """Rasterizes each composed sheet via PyMuPDF (same path as the
+        preview) at the printer's own resolution, capped at
+        `MAX_PRINT_RENDER_DPI` to keep memory sane on large sheet sizes,
+        and draws it full-bleed onto one printer page each."""
+        assert self._composed is not None
+        dpi = min(printer.resolution(), MAX_PRINT_RENDER_DPI)
+        painter = QPainter(printer)
+        try:
+            for index in range(self._composed.page_count):
+                if index > 0:
+                    printer.newPage()
+                pixmap = pymupdf_pixmap_to_qpixmap(self._composed[index].get_pixmap(dpi=dpi))
+                target = printer.pageRect(QPrinter.Unit.DevicePixel)
+                painter.drawPixmap(0, 0, int(target.width()), int(target.height()), pixmap)
+        finally:
+            painter.end()

@@ -64,6 +64,7 @@ class ControlsPanel(QWidget):
     layout_changed = Signal()  # sheet size/orientation/mode changed -> zoom may need refitting
     open_clicked = Signal()
     save_clicked = Signal()
+    print_clicked = Signal()
     profile_selected = Signal(str)  # user picked a saved profile from the dropdown
     margin_guide_toggled = Signal(bool)  # a view-only preview aid, not part of CompositionSettings/undo
 
@@ -154,8 +155,12 @@ class ControlsPanel(QWidget):
         self.reset_settings_button = QPushButton("Reset settings")
         layout.addWidget(self.reset_settings_button)
 
+        save_row = QHBoxLayout()
         self.save_button = QPushButton("Save 2-up PDF…")
-        layout.addWidget(self.save_button)
+        self.print_button = QPushButton("Print…")
+        save_row.addWidget(self.save_button, 1)
+        save_row.addWidget(self.print_button)
+        layout.addLayout(save_row)
         layout.addStretch(1)
 
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
@@ -171,6 +176,7 @@ class ControlsPanel(QWidget):
         self.reset_settings_button.clicked.connect(self._on_reset_settings)
         self.open_button.clicked.connect(self.open_clicked)
         self.save_button.clicked.connect(self.save_clicked)
+        self.print_button.clicked.connect(self.print_clicked)
         self.profile_combo.activated.connect(self._on_profile_activated)
         self.show_margin_checkbox.toggled.connect(self.margin_guide_toggled)
 
