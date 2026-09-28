@@ -154,10 +154,14 @@ single source of truth for "what's next" across sessions.
          unchanged — hidden pages still show in place, greyed out.
 
 - [x] WP-E — Print button (`pdf2up/ui/controls_panel.py`, beside "Save 2-up/
-      4-up PDF…") wired to the native `QPrintDialog`; prints the full
-      composed document (same `_composed` instance Save reuses), each
-      sheet rasterized via PyMuPDF at the printer's own resolution
-      (capped at 300 DPI).
+      4-up PDF…"); prints the full composed document (same `_composed`
+      instance Save reuses) via `pdf2up/ui/native_print.py`, which drives
+      PDFKit's native macOS print panel directly through PyObjC
+      (`objc.loadBundle`, no pre-built pyobjc wheel for PDFKit exists) --
+      the same mechanism Preview.app's own print command uses, so the
+      panel shows real page thumbnails for free. Superseded an initial
+      `QPrintDialog`/`QPrinter` implementation, whose preview area stayed
+      blank on macOS since Qt never feeds it real page content.
 - [x] WP-F — Auto-save of printed-but-unsaved PDFs
       (`pdf2up/autosave_store.py`, unit-tested): a confirmed Print writes
       the composed doc to `~/Library/Application Support/PDF
