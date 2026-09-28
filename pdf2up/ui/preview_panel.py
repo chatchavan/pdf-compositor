@@ -33,6 +33,7 @@ ZOOM_STEP = 1.25
 BUTTON_GAP_PX = 48  # "around the width of a button", between nav and zoom controls
 LARGE_GAP_PX = 100  # between zoom controls and undo/redo
 MARGIN_GUIDE_COLOR = QColor("#00bcd4")  # cyan
+SHEET_OUTLINE_COLOR = QColor("#888888")  # neutral gray, distinct from the margin guide
 
 
 class _ClickableLabel(QLabel):
@@ -113,6 +114,7 @@ class PreviewPanel(QWidget):
         layout.addWidget(self.view, 1)
 
         self._margin_guide_items: list[QGraphicsRectItem] = []
+        self._sheet_outline_item: QGraphicsRectItem | None = None
         self._spinner = _Spinner(self.view.viewport())
 
         toolbar = QHBoxLayout()
@@ -219,9 +221,30 @@ class PreviewPanel(QWidget):
         self._loaded = False
         self.pixmap_item.setPixmap(QPixmap())
         self.set_margin_guides([])
+        self.set_sheet_outline(None)
         self.drop_hint.setVisible(True)
         self.view.setVisible(False)
         self.toolbar_widget.setVisible(False)
+
+    # ---- always-on composed-sheet outline -------------------------------
+
+    def set_sheet_outline(self, rect: QRectF | None) -> None:
+        """Draws a thin, always-on neutral outline at `rect` (the full
+        composed-sheet extent, in the same pixel space as the current
+        pixmap) so the physical page boundary stays legible regardless of
+        the preview's own zoom/pan -- distinct from the opt-in print-safe
+        margin guide. `None` hides it (no document loaded)."""
+        if self._sheet_outline_item is not None:
+            self.scene.removeItem(self._sheet_outline_item)
+            self._sheet_outline_item = None
+        if rect is None:
+            return
+        pen = QPen(SHEET_OUTLINE_COLOR)
+        pen.setWidth(1)
+        pen.setCosmetic(True)  # constant on-screen width regardless of zoom
+        item = self.scene.addRect(rect, pen)
+        item.setZValue(5)  # above the pixmap, below the margin guide (10)
+        self._sheet_outline_item = item
 
     # ---- print-safe-margin guide overlay ------------------------------
 

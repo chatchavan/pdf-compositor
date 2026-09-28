@@ -280,6 +280,16 @@ def pane_size_pt(settings: CompositionSettings) -> tuple[float, float]:
     return x1 - x0, y1 - y0
 
 
+def sheet_outline_box(settings: CompositionSettings) -> tuple[float, float, float, float]:
+    """The full extent of the composed output sheet -- an always-on preview
+    aid (distinct from the opt-in print-safe margin guide) so that zooming
+    or panning the *preview* is never mistaken for the *content* zoom
+    slider changing what actually ends up on the printed page. Preview-only;
+    never drawn into the composed PDF itself."""
+    sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
+    return (0.0, 0.0, sheet_w, sheet_h)
+
+
 def margin_guide_box(settings: CompositionSettings, margin_mm: float = 8.0) -> tuple[float, float, float, float]:
     """The single print-safe-margin guide: the whole *output* (composite)
     sheet inset by `margin_mm` on every side — not per-pane. Preview-only;
