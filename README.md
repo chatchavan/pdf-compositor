@@ -21,8 +21,14 @@ python main.py
 ## Build a standalone .app
 
 ```bash
-.venv/bin/pyinstaller --windowed --name "PDF Compositor" --noconfirm main.py
+.venv/bin/python3 -m PyInstaller --windowed --name "PDF Compositor" --noconfirm main.py
 ```
+
+(`.venv/bin/pyinstaller` itself won't run: pip bakes the venv's absolute
+path into that console-script shim at install time, so it breaks the
+moment the project folder is renamed or moved -- as happened once
+already, this repo used to live at `pdf-2up-zoom-print`. Running the
+module via `.venv/bin/python3 -m PyInstaller` instead sidesteps that.)
 
 The bundle is written to `dist/PDF Compositor.app`.
 
