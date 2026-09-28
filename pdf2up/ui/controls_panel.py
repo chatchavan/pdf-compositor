@@ -30,6 +30,10 @@ GAP_MAX_CM = 5.0
 MODE_LABELS: dict[ModeName, str] = {"2up": "2-up", "4up": "4-up"}
 MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
 
+PROFILE_PLACEHOLDER = "Profile"  # default item -- a no-op, equivalent to the old "(none)"
+PROFILE_SAVE_ITEM = "Save…"
+PROFILE_MANAGE_ITEM = "Manage…"
+
 
 class OffsetRow(QWidget):
     changed = Signal()
@@ -66,25 +70,17 @@ class ControlsPanel(QWidget):
     save_clicked = Signal()
     print_clicked = Signal()
     profile_selected = Signal(str)  # user picked a saved profile from the dropdown
+    profile_save_requested = Signal(str)  # "Save…" picked; payload is the currently active profile name ("" if none)
+    profile_manage_requested = Signal()  # "Manage…" picked
     margin_guide_toggled = Signal(bool)  # a view-only preview aid, not part of CompositionSettings/undo
 
     def __init__(self) -> None:
         super().__init__()
+        self._current_profile_name = ""  # "" == showing the PROFILE_PLACEHOLDER
         layout = QVBoxLayout(self)
 
         self.open_button = QPushButton("Open PDF…")
         layout.addWidget(self.open_button)
-
-        profile_row = QHBoxLayout()
-        profile_row.addWidget(QLabel("Profile"))
-        self.profile_combo = QComboBox()
-        self.profile_combo.addItem("(none)")
-        profile_row.addWidget(self.profile_combo, 1)
-        self.save_profile_button = QPushButton("Save…")
-        self.delete_profile_button = QPushButton("Delete")
-        profile_row.addWidget(self.save_profile_button)
-        profile_row.addWidget(self.delete_profile_button)
-        layout.addLayout(profile_row)
 
         output_row = QHBoxLayout()
         output_row.addWidget(QLabel("Output"))
@@ -161,7 +157,15 @@ class ControlsPanel(QWidget):
         save_row.addWidget(self.save_button, 1)
         save_row.addWidget(self.print_button)
         layout.addLayout(save_row)
-        layout.addStretch(1)
+
+        layout.addStretch(1)  # flexible gap -- pushes the Profile row to the bottom of the panel
+
+        self.profile_combo = QComboBox()
+        profile_row = QHBoxLayout()
+        profile_row.addWidget(self.profile_combo)
+        profile_row.addStretch(1)  # combo hugs the bottom-left, doesn't stretch full width
+        layout.addLayout(profile_row)
+        self._rebuild_profile_items([])
 
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
         self.gap_slider.valueChanged.connect(self._on_gap_changed)
@@ -184,19 +188,51 @@ class ControlsPanel(QWidget):
         """`activated` (unlike `currentTextChanged`) only fires on real user
         interaction, so this never re-fires from `set_profile_names`
         refreshing the list programmatically."""
-        name = self.profile_combo.itemText(index)
-        if name == "(none)":
+        text = self.profile_combo.itemText(index)
+        if text == PROFILE_PLACEHOLDER:
+            self._current_profile_name = ""
             return
-        self.profile_selected.emit(name)
+        if text == PROFILE_SAVE_ITEM:
+            self.profile_save_requested.emit(self._current_profile_name)
+            self._show_current_profile()  # picking an action item doesn't change the active profile
+            return
+        if text == PROFILE_MANAGE_ITEM:
+            self.profile_manage_requested.emit()
+            self._show_current_profile()
+            return
+        self._current_profile_name = text
+        self.profile_selected.emit(text)
 
-    def set_profile_names(self, names: list[str]) -> None:
-        current = self.profile_combo.currentText()
+    def _rebuild_profile_items(self, names: list[str]) -> None:
         self.profile_combo.blockSignals(True)
         self.profile_combo.clear()
-        self.profile_combo.addItem("(none)")
+        self.profile_combo.addItem(PROFILE_PLACEHOLDER)
         self.profile_combo.addItems(names)
-        self.profile_combo.setCurrentText(current if current in names else "(none)")
+        self.profile_combo.insertSeparator(self.profile_combo.count())
+        self.profile_combo.addItem(PROFILE_SAVE_ITEM)
+        self.profile_combo.addItem(PROFILE_MANAGE_ITEM)
         self.profile_combo.blockSignals(False)
+
+    def _show_current_profile(self) -> None:
+        self.profile_combo.blockSignals(True)
+        self.profile_combo.setCurrentText(self._current_profile_name or PROFILE_PLACEHOLDER)
+        self.profile_combo.blockSignals(False)
+
+    def set_profile_names(self, names: list[str]) -> None:
+        """Refreshes the dropdown's profile list (e.g. after a save/delete/
+        reorder), keeping the currently-active profile shown if it's still
+        among `names` -- otherwise falling back to the placeholder."""
+        if self._current_profile_name and self._current_profile_name not in names:
+            self._current_profile_name = ""
+        self._rebuild_profile_items(names)
+        self._show_current_profile()
+
+    def set_current_profile_name(self, name: str) -> None:
+        """Marks `name` as the active profile shown in the dropdown (used
+        after Save… creates/overwrites a profile) -- must be one of the
+        names already passed to `set_profile_names`."""
+        self._current_profile_name = name
+        self._show_current_profile()
 
     def _emit_layout_changed(self, *_args) -> None:
         self.changed.emit()
@@ -241,7 +277,8 @@ class ControlsPanel(QWidget):
         for offset_row in (self.unified_offset, self.odd_offset, self.even_offset):
             offset_row.set_value(OffsetXY())
         self.blockSignals(False)
-        self.profile_combo.setCurrentText("(none)")  # "activated" only fires on user interaction, so this is safe
+        self._current_profile_name = ""
+        self._show_current_profile()  # "activated" only fires on user interaction, so this is safe
         self._update_save_button_label()
         self.changed.emit()
         self.layout_changed.emit()

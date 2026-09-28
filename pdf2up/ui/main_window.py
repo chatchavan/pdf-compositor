@@ -34,6 +34,7 @@ from pdf2up.engine import (
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.settings_store import SettingsStore
 from pdf2up.ui.controls_panel import ControlsPanel
+from pdf2up.ui.manage_profiles_dialog import ManageProfilesDialog
 from pdf2up.ui.page_strip_panel import PageStripPanel
 from pdf2up.ui.preview_panel import PreviewPanel
 from pdf2up.ui.undo_manager import UndoManager
@@ -112,8 +113,8 @@ class MainWindow(QMainWindow):
         self.preview.next_btn.clicked.connect(self._on_next_sheet)
 
         self.controls.profile_selected.connect(self._on_profile_selected)
-        self.controls.save_profile_button.clicked.connect(self._on_save_profile_clicked)
-        self.controls.delete_profile_button.clicked.connect(self._on_delete_profile_clicked)
+        self.controls.profile_save_requested.connect(self._on_save_profile_requested)
+        self.controls.profile_manage_requested.connect(self._on_manage_profiles_clicked)
         self.controls.margin_guide_toggled.connect(self._on_margin_guide_toggled)
 
         self.undo_manager.changed.connect(self._update_undo_redo_buttons)
@@ -371,20 +372,19 @@ class MainWindow(QMainWindow):
         self._persist_last_used()
         self._update_preview_live()
 
-    def _on_save_profile_clicked(self) -> None:
-        name, ok = QInputDialog.getText(self, "Save Profile", "Profile name:")
+    def _on_save_profile_requested(self, current_profile_name: str) -> None:
+        name, ok = QInputDialog.getText(self, "Save Profile", "Profile name:", text=current_profile_name)
         name = name.strip()
         if not ok or not name:
             return
         self.settings_store.save_profile(name, self.controls.settings())
         self.controls.set_profile_names(self.settings_store.list_profile_names())
-        self.controls.profile_combo.setCurrentText(name)
+        self.controls.set_current_profile_name(name)
 
-    def _on_delete_profile_clicked(self) -> None:
-        name = self.controls.profile_combo.currentText()
-        if name == "(none)":
-            return
-        self.settings_store.delete_profile(name)
+    def _on_manage_profiles_clicked(self) -> None:
+        # Reorder/delete inside the dialog are immediate/persisted as they
+        # happen; refresh the dropdown once it closes either way.
+        ManageProfilesDialog(self.settings_store, self).exec()
         self.controls.set_profile_names(self.settings_store.list_profile_names())
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override

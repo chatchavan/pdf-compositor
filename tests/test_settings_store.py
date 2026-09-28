@@ -89,6 +89,39 @@ def test_profiles_and_last_used_are_independent(store: SettingsStore):
     assert store.load_profile("P").zoom == 0.9
 
 
+def test_reorder_profiles_changes_display_order(store: SettingsStore):
+    store.save_profile("A", CompositionSettings())
+    store.save_profile("B", CompositionSettings())
+    store.save_profile("C", CompositionSettings())
+    assert store.list_profile_names() == ["A", "B", "C"]
+
+    store.reorder_profiles(["C", "A", "B"])
+    assert store.list_profile_names() == ["C", "A", "B"]
+
+
+def test_reorder_profiles_ignores_unknown_names(store: SettingsStore):
+    store.save_profile("A", CompositionSettings())
+    store.save_profile("B", CompositionSettings())
+    store.reorder_profiles(["B", "A", "ghost"])
+    assert store.list_profile_names() == ["B", "A"]
+
+
+def test_new_profile_after_reorder_is_appended_at_the_end(store: SettingsStore):
+    store.save_profile("A", CompositionSettings())
+    store.save_profile("B", CompositionSettings())
+    store.reorder_profiles(["B", "A"])
+    store.save_profile("C", CompositionSettings())
+    assert store.list_profile_names() == ["B", "A", "C"]
+
+
+def test_deleting_a_profile_removes_it_from_the_order(store: SettingsStore):
+    store.save_profile("A", CompositionSettings())
+    store.save_profile("B", CompositionSettings())
+    store.reorder_profiles(["B", "A"])
+    store.delete_profile("B")
+    assert store.list_profile_names() == ["A"]
+
+
 def test_store_persists_across_instances_sharing_the_same_backing_file(tmp_path):
     path = str(tmp_path / "shared.ini")
     store1 = SettingsStore(QSettings(path, QSettings.Format.IniFormat))

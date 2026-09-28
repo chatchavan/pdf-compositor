@@ -23,6 +23,7 @@ APP_NAME = "PDF Compositor"
 
 _LAST_USED_KEY = "last_used_settings"
 _PROFILES_KEY = "profiles"
+_PROFILE_ORDER_KEY = "profile_order"
 
 
 def settings_to_dict(settings: CompositionSettings) -> dict:
@@ -73,13 +74,38 @@ class SettingsStore:
     def _save_profiles(self, profiles: dict[str, dict]) -> None:
         self._qsettings.setValue(_PROFILES_KEY, json.dumps(profiles))
 
+    def _load_order(self) -> list[str]:
+        raw = self._qsettings.value(_PROFILE_ORDER_KEY, "")
+        if not raw:
+            return []
+        try:
+            order = json.loads(raw)
+        except (ValueError, TypeError):
+            return []
+        return order if isinstance(order, list) else []
+
+    def _save_order(self, order: list[str]) -> None:
+        self._qsettings.setValue(_PROFILE_ORDER_KEY, json.dumps(order))
+
     def list_profile_names(self) -> list[str]:
-        return sorted(self._load_profiles().keys())
+        """Display order: whatever `reorder_profiles` last set (falling back
+        to save-order for names it never covered), alphabetical for the
+        rest -- so profiles saved before any reordering ever happened keep
+        the old, predictable alphabetical order."""
+        profiles = self._load_profiles()
+        order = [name for name in self._load_order() if name in profiles]
+        missing = sorted(name for name in profiles if name not in order)
+        return order + missing
 
     def save_profile(self, name: str, settings: CompositionSettings) -> None:
         profiles = self._load_profiles()
+        is_new = name not in profiles
         profiles[name] = settings_to_dict(settings)
         self._save_profiles(profiles)
+        if is_new:
+            order = self._load_order()
+            order.append(name)
+            self._save_order(order)
 
     def load_profile(self, name: str) -> CompositionSettings | None:
         data = self._load_profiles().get(name)
@@ -94,3 +120,12 @@ class SettingsStore:
         profiles = self._load_profiles()
         if profiles.pop(name, None) is not None:
             self._save_profiles(profiles)
+            self._save_order([n for n in self._load_order() if n != name])
+
+    def reorder_profiles(self, names: list[str]) -> None:
+        """Persists a new display order for the Manage... dialog's
+        drag-reordering -- cosmetic only, doesn't touch any profile's
+        stored settings. Names not in `names` (there shouldn't be any)
+        are dropped rather than silently kept at their old position."""
+        profiles = self._load_profiles()
+        self._save_order([name for name in names if name in profiles])
