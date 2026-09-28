@@ -153,5 +153,32 @@ single source of truth for "what's next" across sessions.
          likewise excludes hidden items. The page strip's own display is
          unchanged — hidden pages still show in place, greyed out.
 
-All planned work packages (WP0–WP13, WP-A–WP-D) and the settings/profiles
+- [x] WP-E — Print button (`pdf2up/ui/controls_panel.py`, beside "Save 2-up/
+      4-up PDF…") wired to the native `QPrintDialog`; prints the full
+      composed document (same `_composed` instance Save reuses), each
+      sheet rasterized via PyMuPDF at the printer's own resolution
+      (capped at 300 DPI).
+- [x] WP-F — Auto-save of printed-but-unsaved PDFs
+      (`pdf2up/autosave_store.py`, unit-tested): a confirmed Print writes
+      the composed doc to `~/Library/Application Support/PDF
+      Compositor/Printed/` as `<source-stem>-<timestamp>.pdf`, skipped
+      when the current settings+page-list exactly match the last
+      explicit "Save…"; files older than 2 weeks are swept once at
+      startup.
+- [x] WP-G — Always-on composed-sheet outline in the preview
+      (`engine.sheet_outline_box()`, `PreviewPanel.set_sheet_outline()`):
+      a thin neutral-gray, cosmetic-width rect at the full output-sheet
+      extent, independent of the opt-in cyan print-safe margin guide, so
+      the physical page boundary can't be mistaken for the *content*
+      zoom slider changing what actually prints.
+- [x] WP-H — Profile dropdown redesign: moved to the bottom-left of the
+      settings panel (a flexible layout stretch above it) and collapsed
+      to a single combo -- "Profile" (no-op placeholder) / saved names /
+      separator / "Save…" / "Manage…". Picking a profile keeps its name
+      shown until another is picked; "Save…" prefills/can overwrite the
+      active profile's name. `pdf2up/ui/manage_profiles_dialog.py`: new
+      modal, drag-reorder (persisted via `SettingsStore.reorder_profiles`,
+      unit-tested, cosmetic order only) plus Delete, both immediate.
+
+All planned work packages (WP0–WP13, WP-A–WP-H) and the settings/profiles
 backlog item are now done. New requests should be added here as they come in.
