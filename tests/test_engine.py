@@ -527,3 +527,59 @@ def test_margin_guide_box_is_a_single_box_regardless_of_mode():
     assert isinstance(box_2up, tuple) and len(box_2up) == 4
     assert isinstance(box_4up, tuple) and len(box_4up) == 4
     assert box_2up == box_4up  # same sheet size/orientation -> same guide box
+
+
+def _annotated_pdf(path: Path) -> None:
+    """A page with a red rect, a sticky note, a no-Print rect and a form field."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=612, height=792)
+    rect = page.add_rect_annot(pymupdf.Rect(100, 100, 200, 150))
+    rect.set_colors(stroke=(1, 0, 0), fill=(1, 0, 0))
+    rect.update()
+    page.add_text_annot((300, 100), "note")
+    hidden_print = page.add_rect_annot(pymupdf.Rect(100, 300, 200, 350))
+    hidden_print.set_colors(stroke=(0, 0, 1), fill=(0, 0, 1))
+    hidden_print.set_flags(0)
+    hidden_print.update()
+    widget = pymupdf.Widget()
+    widget.field_type = pymupdf.PDF_WIDGET_TYPE_TEXT
+    widget.field_name = "t"
+    widget.field_value = "form"
+    widget.rect = pymupdf.Rect(100, 500, 250, 530)
+    page.add_widget(widget)
+    doc.save(path)
+    doc.close()
+
+
+def test_annotations_flattened_into_composed_output(tmp_path):
+    path = tmp_path / "annotated.pdf"
+    _annotated_pdf(path)
+    with WorkingDocument(path) as working:
+        out = compose(working, CompositionSettings(zoom=1.0, gap_cm=0.0))
+    page = out[0]
+    assert not list(page.annots())  # flattened into content, not live annots
+
+    pix = page.get_pixmap(dpi=72)
+    box = pane_size_pt(CompositionSettings(zoom=1.0, gap_cm=0.0))
+    sheet_w, sheet_h = sheet_size_pt("A4", "landscape")
+    x0 = (box[0] - 612) / 2
+    y0 = (sheet_h - 792) / 2
+
+    def px(x, y):
+        return pix.pixel(int(x0 + x), int(y0 + y))
+
+    assert px(150, 125) == (255, 0, 0)  # red rect annotation baked in
+    assert px(150, 325)[0] > 200 and px(150, 325)[2] > 200  # no-Print rect (blue) removed
+    assert px(320, 110) == (255, 255, 255)  # sticky note icon removed
+    assert min(px(x, 515)[0] for x in range(105, 245)) < 128  # form field text drawn
+
+
+def test_source_file_not_modified_by_flattening(tmp_path):
+    path = tmp_path / "annotated.pdf"
+    _annotated_pdf(path)
+    before = path.read_bytes()
+    with WorkingDocument(path):
+        pass
+    assert path.read_bytes() == before
+    with pymupdf.open(path) as doc:
+        assert len(list(doc[0].annots())) == 3

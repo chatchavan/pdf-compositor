@@ -124,6 +124,27 @@ class PageItem:
     rotation: int = 0  # degrees, one of 0/90/180/270 (clockwise), applied on top of the source page
 
 
+# Annotation types dropped instead of flattened: icon-only notes that aren't
+# meaningful once printed. Popups belong to them (or are pure UI chrome).
+_SKIPPED_ANNOT_TYPES = frozenset(
+    {pymupdf.PDF_ANNOT_TEXT, pymupdf.PDF_ANNOT_FILE_ATTACHMENT, pymupdf.PDF_ANNOT_POPUP}
+)
+
+
+def flatten_annotations(doc: pymupdf.Document) -> None:
+    """Bake annotations and form-field values into `doc`'s page content, in
+    place, so `show_pdf_page()` (which copies content only, not annotations)
+    carries them into the composed sheets and they follow zoom/offset/
+    rotation like any other content. Sticky notes, file attachments and
+    annotations without the Print flag are removed first; Hidden ones are
+    already skipped by `bake()`."""
+    for page in doc:
+        for annot in list(page.annots()):
+            if annot.type[0] in _SKIPPED_ANNOT_TYPES or not annot.flags & pymupdf.PDF_ANNOT_IS_PRINT:
+                page.delete_annot(annot)
+    doc.bake(annots=True, widgets=True)
+
+
 def _rotated_size(width: float, height: float, rotation: int) -> tuple[float, float]:
     return (height, width) if rotation % 180 == 90 else (width, height)
 
@@ -133,7 +154,8 @@ class WorkingDocument:
 
     def __init__(self, source_path: str | Path) -> None:
         self.source_path = str(source_path)
-        self._doc = pymupdf.open(self.source_path)
+        self._doc = pymupdf.open(self.source_path)  # in-memory only; the file is never written
+        flatten_annotations(self._doc)
         self.items: list[PageItem] = self._original_items()
 
     def _original_items(self) -> list[PageItem]:

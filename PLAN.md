@@ -183,6 +183,17 @@ single source of truth for "what's next" across sessions.
       active profile's name. `pdf2up/ui/manage_profiles_dialog.py`: new
       modal, drag-reorder (persisted via `SettingsStore.reorder_profiles`,
       unit-tested, cosmetic order only) plus Delete, both immediate.
+- [x] WP-I — Annotations in the output: `engine.flatten_annotations()` runs
+      when `WorkingDocument` opens a PDF (in-memory copy; source file
+      untouched) and bakes annotations + form-field values into page
+      content via `Document.bake()`, since `show_pdf_page()` copies content
+      only. Text (sticky note), FileAttachment, Popup and no-Print-flag
+      annotations are removed first; Hidden ones are skipped by `bake()`.
+      Flattened rather than kept live, so they follow zoom/offset/rotation
+      for free. Preview/thumbnails read the same flattened doc, so they
+      match the output. Unit-tested with generated annotations. Note: white
+      "whiteout" boxes only cover content -- the text underneath remains in
+      the PDF (not a true redaction).
 
-All planned work packages (WP0–WP13, WP-A–WP-H) and the settings/profiles
+All planned work packages (WP0–WP13, WP-A–WP-I) and the settings/profiles
 backlog item are now done. New requests should be added here as they come in.
