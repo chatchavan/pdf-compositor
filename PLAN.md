@@ -195,5 +195,22 @@ single source of truth for "what's next" across sessions.
       "whiteout" boxes only cover content -- the text underneath remains in
       the PDF (not a true redaction).
 
-All planned work packages (WP0–WP13, WP-A–WP-I) and the settings/profiles
+- [x] WP-J — Pre-composition page crop + tabbed Crop / Position offset
+      controls. `CropMargins` (left/top/right/bottom, cm) and
+      `CompositionSettings.crop_mode` / `unified_crop` / `odd_crop` /
+      `even_crop` (same all-pages-or-odd/even model as the position offset;
+      "odd/even" is the page's position among the *visible* items, so it
+      re-pairs around hidden pages exactly like offset does). `compose()`
+      trims each source page via `show_pdf_page(clip=...)` *before*
+      zoom/rotation/centering; margins are in the source page's own frame
+      (not the rotated view) and clamped so a page never shrinks below 1pt.
+      `fit_zoom()` / `max_page_size_pt(settings)` use post-crop sizes, but
+      the zoom is only refit on layout changes (not on every crop edit), so
+      it never fights a manual zoom. UI: the offset code was folded into a
+      reusable `OddEvenEditor` (radio pair + unified/odd/even rows) used by
+      both a "Crop (before composing)" tab and a "Position offset" tab in a
+      `QTabWidget`; the print-safe-margin checkbox stays in the offset tab.
+      Settings saved before this existed still load (crop defaults to none).
+
+All planned work packages (WP0–WP13, WP-A–WP-J) and the settings/profiles
 backlog item are now done. New requests should be added here as they come in.

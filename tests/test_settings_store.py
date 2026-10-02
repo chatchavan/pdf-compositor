@@ -1,7 +1,9 @@
+import json
+
 import pytest
 from PySide6.QtCore import QSettings
 
-from pdf2up.engine import CompositionSettings, OffsetXY
+from pdf2up.engine import CompositionSettings, CropMargins, OffsetXY
 from pdf2up.settings_store import SettingsStore
 
 
@@ -27,6 +29,10 @@ def test_save_and_load_last_used_roundtrips(store: SettingsStore):
         unified_offset=OffsetXY(x_cm=1.0, y_cm=2.0),
         odd_offset=OffsetXY(x_cm=-1.0),
         even_offset=OffsetXY(y_cm=3.0),
+        crop_mode="odd_even",
+        unified_crop=CropMargins(left_cm=0.5, bottom_cm=1.0),
+        odd_crop=CropMargins(top_cm=2.0),
+        even_crop=CropMargins(right_cm=3.0),
     )
     store.save_last_used(settings)
     loaded = store.load_last_used()
@@ -130,3 +136,12 @@ def test_store_persists_across_instances_sharing_the_same_backing_file(tmp_path)
     store2 = SettingsStore(QSettings(path, QSettings.Format.IniFormat))
     assert store2.list_profile_names() == ["Persisted"]
     assert store2.load_profile("Persisted").zoom == 0.33
+
+
+def test_settings_saved_before_crop_existed_still_load(store: SettingsStore):
+    old = {"sheet_size": "A3", "zoom": 0.5, "unified_offset": {"x_cm": 1.0, "y_cm": 0.0}}
+    store._qsettings.setValue("last_used_settings", json.dumps(old))
+    loaded = store.load_last_used()
+    assert loaded is not None
+    assert loaded.sheet_size == "A3"
+    assert loaded.unified_crop == CropMargins()

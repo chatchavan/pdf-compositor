@@ -7,6 +7,7 @@ import pymupdf
 
 from pdf2up.engine import (
     CompositionSettings,
+    CropMargins,
     OffsetXY,
     WorkingDocument,
     cm_to_pt,
@@ -583,3 +584,75 @@ def test_source_file_not_modified_by_flattening(tmp_path):
     assert path.read_bytes() == before
     with pymupdf.open(path) as doc:
         assert len(list(doc[0].annots())) == 3
+
+
+def _content_width_pt(doc: pymupdf.Document, pane: tuple[float, float, float, float]) -> float:
+    x0, _, x1, _ = content_bbox_pt(doc[0], pane)
+    return x1 - x0
+
+
+def test_unified_crop_trims_content_in_every_pane(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+    left_pane, right_pane = (0, 0, half_w, sheet_h), (half_w, 0, sheet_w, sheet_h)
+
+    baseline = compose(working, CompositionSettings(zoom=0.6))
+    cropped = compose(
+        working, CompositionSettings(zoom=0.6, unified_crop=CropMargins(left_cm=1.0, right_cm=1.0))
+    )
+    expected_loss = 2 * cm_to_pt(1.0) * 0.6  # both margins, scaled by zoom
+
+    for pane in (left_pane, right_pane):
+        assert _content_width_pt(cropped, pane) < _content_width_pt(baseline, pane) - expected_loss * 0.5
+    baseline.close()
+    cropped.close()
+
+
+def test_odd_even_crop_applies_independently(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+    left_pane, right_pane = (0, 0, half_w, sheet_h), (half_w, 0, sheet_w, sheet_h)
+
+    baseline = compose(working, CompositionSettings(zoom=0.6))
+    settings = CompositionSettings(
+        zoom=0.6, crop_mode="odd_even", odd_crop=CropMargins(left_cm=2.0), even_crop=CropMargins()
+    )
+    cropped = compose(working, settings)
+
+    assert _content_width_pt(cropped, left_pane) < _content_width_pt(baseline, left_pane) - 5
+    assert _content_width_pt(cropped, right_pane) == pytest.approx(
+        _content_width_pt(baseline, right_pane), abs=1.0
+    )
+    baseline.close()
+    cropped.close()
+
+
+def test_crop_follows_visible_position_when_page_is_hidden(working3: WorkingDocument):
+    # Hiding page 2 re-pairs page 3 into the "even" slot, so it takes the even crop.
+    working3.items[1].hidden = True
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    half_w = sheet_w / 2
+    right_pane = (half_w, 0, sheet_w, sheet_h)
+
+    baseline = compose(working3, CompositionSettings(zoom=0.6))
+    cropped = compose(
+        working3, CompositionSettings(zoom=0.6, crop_mode="odd_even", even_crop=CropMargins(left_cm=2.0))
+    )
+    assert _content_width_pt(cropped, right_pane) < _content_width_pt(baseline, right_pane) - 5
+    baseline.close()
+    cropped.close()
+
+
+def test_crop_is_clamped_so_a_page_never_vanishes(working: WorkingDocument):
+    settings = CompositionSettings(
+        zoom=0.6, unified_crop=CropMargins(left_cm=100.0, right_cm=100.0, top_cm=100.0, bottom_cm=100.0)
+    )
+    out = compose(working, settings)  # must not raise
+    assert out.page_count == 1
+    out.close()
+
+
+def test_fit_zoom_grows_when_cropping_the_largest_page(working: WorkingDocument):
+    plain = fit_zoom(working, CompositionSettings())
+    cropped = fit_zoom(working, CompositionSettings(unified_crop=CropMargins(left_cm=2.0, right_cm=2.0)))
+    assert cropped >= plain

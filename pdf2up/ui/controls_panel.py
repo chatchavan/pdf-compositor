@@ -1,21 +1,26 @@
+from typing import Callable
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
     QRadioButton,
     QSlider,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from pdf2up.engine import (
     CompositionSettings,
+    CropMargins,
     Mode as ModeName,
     OffsetXY,
     Orientation as OrientationName,
@@ -26,6 +31,7 @@ GAP_STEPS_PER_CM = 10  # slider is in 0.1cm units
 ZOOM_MIN_PCT = 10
 ZOOM_MAX_PCT = 200
 GAP_MAX_CM = 5.0
+CROP_MAX_CM = 15.0
 
 MODE_LABELS: dict[ModeName, str] = {"2up": "2-up", "4up": "4-up"}
 MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
@@ -61,6 +67,118 @@ class OffsetRow(QWidget):
     def set_value(self, offset: OffsetXY) -> None:
         self.x_spin.setValue(offset.x_cm)
         self.y_spin.setValue(offset.y_cm)
+
+
+class CropRow(QWidget):
+    """Four trim margins (left/top/right/bottom) in a 2x2 grid."""
+
+    changed = Signal()
+
+    def __init__(self, label: str) -> None:
+        super().__init__()
+        layout = QGridLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        if label:
+            layout.addWidget(QLabel(label), 0, 0, 1, 4)
+        self.left_spin = self._make_spin()
+        self.top_spin = self._make_spin()
+        self.right_spin = self._make_spin()
+        self.bottom_spin = self._make_spin()
+        first = 1 if label else 0
+        layout.addWidget(QLabel("Left"), first, 0)
+        layout.addWidget(self.left_spin, first, 1)
+        layout.addWidget(QLabel("Right"), first, 2)
+        layout.addWidget(self.right_spin, first, 3)
+        layout.addWidget(QLabel("Top"), first + 1, 0)
+        layout.addWidget(self.top_spin, first + 1, 1)
+        layout.addWidget(QLabel("Bottom"), first + 1, 2)
+        layout.addWidget(self.bottom_spin, first + 1, 3)
+
+    def _make_spin(self) -> QDoubleSpinBox:
+        spin = QDoubleSpinBox()
+        spin.setRange(0.0, CROP_MAX_CM)
+        spin.setSingleStep(0.1)
+        spin.setSuffix(" cm")
+        spin.valueChanged.connect(self.changed)
+        return spin
+
+    def value(self) -> CropMargins:
+        return CropMargins(
+            left_cm=self.left_spin.value(),
+            top_cm=self.top_spin.value(),
+            right_cm=self.right_spin.value(),
+            bottom_cm=self.bottom_spin.value(),
+        )
+
+    def set_value(self, crop: CropMargins) -> None:
+        self.left_spin.setValue(crop.left_cm)
+        self.top_spin.setValue(crop.top_cm)
+        self.right_spin.setValue(crop.right_cm)
+        self.bottom_spin.setValue(crop.bottom_cm)
+
+
+class OddEvenEditor(QWidget):
+    """A "Same for all pages" / "Different for odd/even" radio pair plus the
+    one-or-two value rows it switches between. `row_factory(label)` builds
+    each row, which must expose `changed`, `value()` and `set_value()`."""
+
+    changed = Signal()
+
+    def __init__(
+        self,
+        row_factory: Callable[[str], QWidget],
+        unified_label: str,
+        odd_label: str,
+        even_label: str,
+    ) -> None:
+        super().__init__()
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+
+        mode_row = QHBoxLayout()
+        self.unified_radio = QRadioButton("Same for all pages")
+        self.unified_radio.setChecked(True)
+        self.odd_even_radio = QRadioButton("Different for odd/even")
+        mode_row.addWidget(self.unified_radio)
+        mode_row.addWidget(self.odd_even_radio)
+        layout.addLayout(mode_row)
+
+        self.unified_row = row_factory(unified_label)
+        self.odd_row = row_factory(odd_label)
+        self.even_row = row_factory(even_label)
+        layout.addWidget(self.unified_row)
+        layout.addWidget(self.odd_row)
+        layout.addWidget(self.even_row)
+        layout.addStretch(1)
+        self._update_row_visibility()
+
+        self.unified_radio.toggled.connect(self._on_mode_toggled)
+        for row in (self.unified_row, self.odd_row, self.even_row):
+            row.changed.connect(self.changed)
+
+    def _update_row_visibility(self) -> None:
+        unified = self.unified_radio.isChecked()
+        self.unified_row.setVisible(unified)
+        self.odd_row.setVisible(not unified)
+        self.even_row.setVisible(not unified)
+
+    def _on_mode_toggled(self, _checked: bool) -> None:
+        self._update_row_visibility()
+        self.changed.emit()
+
+    def mode(self) -> str:
+        return "unified" if self.unified_radio.isChecked() else "odd_even"
+
+    def set_state(self, mode: str, unified, odd, even) -> None:
+        """Restore every widget without emitting `changed` of its own."""
+        self.blockSignals(True)
+        self.unified_radio.setChecked(mode == "unified")
+        self.odd_even_radio.setChecked(mode != "unified")
+        self._update_row_visibility()
+        self.unified_row.set_value(unified)
+        self.odd_row.set_value(odd)
+        self.even_row.set_value(even)
+        self.blockSignals(False)
 
 
 class ControlsPanel(QWidget):
@@ -123,30 +241,27 @@ class ControlsPanel(QWidget):
         gap_layout.addWidget(self.gap_label)
         layout.addWidget(gap_box)
 
-        offset_box = QGroupBox("Position offset")
-        offset_layout = QVBoxLayout(offset_box)
-        mode_row = QHBoxLayout()
-        self.unified_radio = QRadioButton("Same for all pages")
-        self.unified_radio.setChecked(True)
-        self.odd_even_radio = QRadioButton("Different for odd/even")
-        mode_row.addWidget(self.unified_radio)
-        mode_row.addWidget(self.odd_even_radio)
-        offset_layout.addLayout(mode_row)
+        self.crop_editor = OddEvenEditor(
+            CropRow, unified_label="", odd_label="Odd pages", even_label="Even pages"
+        )
+        self.offset_editor = OddEvenEditor(
+            OffsetRow, unified_label="Offset", odd_label="Left pane (odd)", even_label="Right pane (even)"
+        )
 
-        self.unified_offset = OffsetRow("Offset")
-        self.odd_offset = OffsetRow("Left pane (odd)")
-        self.even_offset = OffsetRow("Right pane (even)")
-        self.odd_offset.setVisible(False)
-        self.even_offset.setVisible(False)
-
-        offset_layout.addWidget(self.unified_offset)
-        offset_layout.addWidget(self.odd_offset)
-        offset_layout.addWidget(self.even_offset)
-
+        offset_tab = QWidget()
+        offset_tab_layout = QVBoxLayout(offset_tab)
+        offset_tab_layout.addWidget(self.offset_editor)
         self.show_margin_checkbox = QCheckBox("Show print-safe margin")
-        offset_layout.addWidget(self.show_margin_checkbox)
+        offset_tab_layout.addWidget(self.show_margin_checkbox)
 
-        layout.addWidget(offset_box)
+        crop_tab = QWidget()
+        crop_tab_layout = QVBoxLayout(crop_tab)
+        crop_tab_layout.addWidget(self.crop_editor)
+
+        self.tabs = QTabWidget()
+        self.tabs.addTab(crop_tab, "Crop (before composing)")
+        self.tabs.addTab(offset_tab, "Position offset")
+        layout.addWidget(self.tabs)
 
         self.reset_settings_button = QPushButton("Reset settings")
         layout.addWidget(self.reset_settings_button)
@@ -173,10 +288,8 @@ class ControlsPanel(QWidget):
         self.mode_combo.currentTextChanged.connect(self._emit_layout_changed)
         self.mode_combo.currentTextChanged.connect(self._update_save_button_label)
         self.landscape_radio.toggled.connect(self._emit_layout_changed)
-        self.unified_radio.toggled.connect(self._on_mode_toggled)
-        self.unified_offset.changed.connect(self.changed)
-        self.odd_offset.changed.connect(self.changed)
-        self.even_offset.changed.connect(self.changed)
+        self.crop_editor.changed.connect(self.changed)
+        self.offset_editor.changed.connect(self.changed)
         self.reset_settings_button.clicked.connect(self._on_reset_settings)
         self.open_button.clicked.connect(self.open_clicked)
         self.save_button.clicked.connect(self.save_clicked)
@@ -251,14 +364,8 @@ class ControlsPanel(QWidget):
         self.gap_label.setText(f"{cm:.1f} cm")
         self.changed.emit()
 
-    def _on_mode_toggled(self, unified_checked: bool) -> None:
-        self.unified_offset.setVisible(unified_checked)
-        self.odd_offset.setVisible(not unified_checked)
-        self.even_offset.setVisible(not unified_checked)
-        self.changed.emit()
-
     def _on_reset_settings(self) -> None:
-        """Resets zoom/gap/offset/sheet-size/orientation/mode only —
+        """Resets zoom/gap/crop/offset/sheet-size/orientation/mode only —
         separate from the page strip's own Reset (which resets page edits).
         All the underlying widget signals are suppressed so this is a
         single atomic change for live-preview and undo purposes."""
@@ -270,12 +377,8 @@ class ControlsPanel(QWidget):
         self.zoom_label.setText("100%")
         self.gap_slider.setValue(0)
         self.gap_label.setText("0.0 cm")
-        self.unified_radio.setChecked(True)
-        self.unified_offset.setVisible(True)
-        self.odd_offset.setVisible(False)
-        self.even_offset.setVisible(False)
-        for offset_row in (self.unified_offset, self.odd_offset, self.even_offset):
-            offset_row.set_value(OffsetXY())
+        self.crop_editor.set_state("unified", CropMargins(), CropMargins(), CropMargins())
+        self.offset_editor.set_state("unified", OffsetXY(), OffsetXY(), OffsetXY())
         self.blockSignals(False)
         self._current_profile_name = ""
         self._show_current_profile()  # "activated" only fires on user interaction, so this is safe
@@ -304,15 +407,12 @@ class ControlsPanel(QWidget):
         self.zoom_label.setText(f"{round(settings.zoom * 100)}%")
         self.gap_slider.setValue(round(settings.gap_cm * GAP_STEPS_PER_CM))
         self.gap_label.setText(f"{settings.gap_cm:.1f} cm")
-        unified = settings.offset_mode == "unified"
-        self.unified_radio.setChecked(unified)
-        self.odd_even_radio.setChecked(not unified)
-        self.unified_offset.setVisible(unified)
-        self.odd_offset.setVisible(not unified)
-        self.even_offset.setVisible(not unified)
-        self.unified_offset.set_value(settings.unified_offset)
-        self.odd_offset.set_value(settings.odd_offset)
-        self.even_offset.set_value(settings.even_offset)
+        self.crop_editor.set_state(
+            settings.crop_mode, settings.unified_crop, settings.odd_crop, settings.even_crop
+        )
+        self.offset_editor.set_state(
+            settings.offset_mode, settings.unified_offset, settings.odd_offset, settings.even_offset
+        )
         self.blockSignals(False)
         self._update_save_button_label()
 
@@ -326,8 +426,12 @@ class ControlsPanel(QWidget):
             mode=mode,
             zoom=self.zoom_slider.value() / 100.0,
             gap_cm=self.gap_slider.value() / GAP_STEPS_PER_CM,
-            offset_mode="unified" if self.unified_radio.isChecked() else "odd_even",
-            unified_offset=self.unified_offset.value(),
-            odd_offset=self.odd_offset.value(),
-            even_offset=self.even_offset.value(),
+            offset_mode=self.offset_editor.mode(),  # type: ignore[arg-type]
+            unified_offset=self.offset_editor.unified_row.value(),
+            odd_offset=self.offset_editor.odd_row.value(),
+            even_offset=self.offset_editor.even_row.value(),
+            crop_mode=self.crop_editor.mode(),  # type: ignore[arg-type]
+            unified_crop=self.crop_editor.unified_row.value(),
+            odd_crop=self.crop_editor.odd_row.value(),
+            even_crop=self.crop_editor.even_row.value(),
         )

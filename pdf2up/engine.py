@@ -94,7 +94,24 @@ class OffsetXY:
     y_cm: float = 0.0
 
 
+@dataclass
+class CropMargins:
+    """How much to trim off each edge of a source page (in cm), measured in
+    the source page's own frame, i.e. before any per-item rotation."""
+
+    left_cm: float = 0.0
+    top_cm: float = 0.0
+    right_cm: float = 0.0
+    bottom_cm: float = 0.0
+
+    def is_zero(self) -> bool:
+        return not (self.left_cm or self.top_cm or self.right_cm or self.bottom_cm)
+
+
 OffsetMode = Literal["unified", "odd_even"]
+CropMode = Literal["unified", "odd_even"]
+
+MIN_CROPPED_SIZE_PT = 1.0  # a crop can never shrink a page below this (per axis)
 
 
 @dataclass
@@ -108,11 +125,20 @@ class CompositionSettings:
     unified_offset: OffsetXY = field(default_factory=OffsetXY)
     odd_offset: OffsetXY = field(default_factory=OffsetXY)  # first pane (left, or top if portrait)
     even_offset: OffsetXY = field(default_factory=OffsetXY)  # second pane (right, or bottom if portrait)
+    crop_mode: CropMode = "unified"
+    unified_crop: CropMargins = field(default_factory=CropMargins)
+    odd_crop: CropMargins = field(default_factory=CropMargins)  # odd working positions
+    even_crop: CropMargins = field(default_factory=CropMargins)  # even working positions
 
     def offset_for_position(self, position_1_indexed: int) -> OffsetXY:
         if self.offset_mode == "unified":
             return self.unified_offset
         return self.odd_offset if position_1_indexed % 2 == 1 else self.even_offset
+
+    def crop_for_position(self, position_1_indexed: int) -> CropMargins:
+        if self.crop_mode == "unified":
+            return self.unified_crop
+        return self.odd_crop if position_1_indexed % 2 == 1 else self.even_crop
 
 
 @dataclass
@@ -149,6 +175,18 @@ def _rotated_size(width: float, height: float, rotation: int) -> tuple[float, fl
     return (height, width) if rotation % 180 == 90 else (width, height)
 
 
+def crop_rect(page_rect: pymupdf.Rect, crop: CropMargins) -> pymupdf.Rect:
+    """`page_rect` with `crop`'s margins trimmed off each edge. Margins are
+    clamped so that at least MIN_CROPPED_SIZE_PT remains on each axis."""
+    max_x = max(0.0, page_rect.width - MIN_CROPPED_SIZE_PT)
+    max_y = max(0.0, page_rect.height - MIN_CROPPED_SIZE_PT)
+    left = min(max(cm_to_pt(crop.left_cm), 0.0), max_x)
+    right = min(max(cm_to_pt(crop.right_cm), 0.0), max_x - left)
+    top = min(max(cm_to_pt(crop.top_cm), 0.0), max_y)
+    bottom = min(max(cm_to_pt(crop.bottom_cm), 0.0), max_y - top)
+    return pymupdf.Rect(page_rect.x0 + left, page_rect.y0 + top, page_rect.x1 - right, page_rect.y1 - bottom)
+
+
 class WorkingDocument:
     """The editable page sequence built from one source PDF."""
 
@@ -179,23 +217,32 @@ class WorkingDocument:
     def detect_source_orientation(self) -> Orientation:
         return detect_source_orientation(self._doc)
 
-    def max_page_size_pt(self) -> tuple[float, float]:
+    def max_page_size_pt(self, settings: CompositionSettings | None = None) -> tuple[float, float]:
         """The largest width and largest height across all currently
         *visible* items (not necessarily from the same page) — used to pick
         a default zoom that can't overlap even the biggest page. Hidden
-        items are excluded since they're skipped during composition."""
+        items are excluded since they're skipped during composition. With
+        `settings`, sizes are post-crop (each item cropped by the margins
+        for its position among the visible items)."""
         visible = [item for item in self.items if not item.hidden]
         if not visible:
             w_mm, h_mm = PAPER_SIZES_MM["A4"]
             return w_mm * PT_PER_MM, h_mm * PT_PER_MM
-        sizes = [self.page_size_pt(item) for item in visible]
+        sizes = [
+            self.page_size_pt(item, settings.crop_for_position(i + 1) if settings else None)
+            for i, item in enumerate(visible)
+        ]
         return max(w for w, _ in sizes), max(h for _, h in sizes)
 
-    def page_size_pt(self, item: PageItem) -> tuple[float, float]:
-        """Effective (post-rotation) size — swapped for a 90/270 rotation."""
+    def page_size_pt(self, item: PageItem, crop: CropMargins | None = None) -> tuple[float, float]:
+        """Effective (post-crop, post-rotation) size — swapped for a 90/270
+        rotation. `crop` only affects source pages (blanks have no content
+        to trim)."""
         if item.kind == "source":
             assert item.source_index is not None
             rect = self._doc[item.source_index].rect
+            if crop is not None:
+                rect = crop_rect(rect, crop)
             w, h = rect.width, rect.height
         else:
             assert item.blank_size_pt is not None
@@ -242,6 +289,7 @@ def _place_pane(
     box: tuple[float, float, float, float],
     zoom: float,
     offset: OffsetXY,
+    crop: CropMargins,
 ) -> None:
     if item.kind != "source":
         return  # blank pane: leave the sheet empty there (hidden items never reach here -- compose() filters them out)
@@ -251,7 +299,9 @@ def _place_pane(
     box_h = box_y1 - box_y0
 
     src_page = src_doc[item.source_index]
-    eff_w, eff_h = _rotated_size(src_page.rect.width, src_page.rect.height, item.rotation)
+    clip = None if crop.is_zero() else crop_rect(src_page.rect, crop)
+    visible_rect = clip if clip is not None else src_page.rect
+    eff_w, eff_h = _rotated_size(visible_rect.width, visible_rect.height, item.rotation)
     w = eff_w * zoom
     h = eff_h * zoom
 
@@ -265,7 +315,7 @@ def _place_pane(
     # convention); show_pdf_page's own `rotate` is counter-clockwise for
     # positive values (verified empirically), hence the negation here.
     sheet.show_pdf_page(
-        rect, src_doc, item.source_index, keep_proportion=True, rotate=(-item.rotation) % 360
+        rect, src_doc, item.source_index, keep_proportion=True, rotate=(-item.rotation) % 360, clip=clip
     )
 
 
@@ -326,7 +376,7 @@ def fit_zoom(working: WorkingDocument, settings: CompositionSettings) -> float:
     pane box (no overlap into neighboring panes), for use as a sane default
     instead of a literal 100%."""
     pane_w, pane_h = pane_size_pt(settings)
-    src_w, src_h = working.max_page_size_pt()
+    src_w, src_h = working.max_page_size_pt(settings)
     if src_w <= 0 or src_h <= 0:
         return 1.0
     return min(pane_w / src_w, pane_h / src_h)
@@ -360,6 +410,7 @@ def compose(
         sheet = out.new_page(width=sheet_w, height=sheet_h)
         for i, item in enumerate(chunk):
             offset = settings.offset_for_position(k + i + 1)
-            _place_pane(sheet, src_doc, item, boxes[i], settings.zoom, offset)
+            crop = settings.crop_for_position(k + i + 1)
+            _place_pane(sheet, src_doc, item, boxes[i], settings.zoom, offset, crop)
 
     return out
