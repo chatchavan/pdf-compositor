@@ -5,10 +5,10 @@ its page list in 1-up (one page per sheet, no combining).
 
 ## First time
 ```bash
-python3 -m venv .venv
+uv venv
 source .venv/bin/activate
-pip install -r requirements.txt
-pip install pyinstaller
+uv pip install -r requirements.txt
+uv pip install pyinstaller
 python main.py
 ```
 
