@@ -33,7 +33,7 @@ ZOOM_MAX_PCT = 200
 GAP_MAX_CM = 5.0
 CROP_MAX_CM = 15.0
 
-MODE_LABELS: dict[ModeName, str] = {"2up": "2-up", "4up": "4-up"}
+MODE_LABELS: dict[ModeName, str] = {"1up": "1-up", "2up": "2-up", "4up": "4-up"}
 MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
 
 PROFILE_PLACEHOLDER = "Profile"  # default item -- a no-op, equivalent to the old "(none)"
@@ -58,8 +58,13 @@ class OffsetRow(QWidget):
         self.y_spin.setSuffix(" cm")
         layout.addRow(f"{label} X", self.x_spin)
         layout.addRow(f"{label} Y", self.y_spin)
+        self._layout = layout
         self.x_spin.valueChanged.connect(self.changed)
         self.y_spin.valueChanged.connect(self.changed)
+
+    def set_label(self, label: str) -> None:
+        self._layout.labelForField(self.x_spin).setText(f"{label} X")
+        self._layout.labelForField(self.y_spin).setText(f"{label} Y")
 
     def value(self) -> OffsetXY:
         return OffsetXY(x_cm=self.x_spin.value(), y_cm=self.y_spin.value())
@@ -206,7 +211,8 @@ class ControlsPanel(QWidget):
         self.sheet_combo.addItems(["A4", "A3"])
         output_row.addWidget(self.sheet_combo)
         self.mode_combo = QComboBox()
-        self.mode_combo.addItems([MODE_LABELS["2up"], MODE_LABELS["4up"]])
+        self.mode_combo.addItems([MODE_LABELS["1up"], MODE_LABELS["2up"], MODE_LABELS["4up"]])
+        self.mode_combo.setCurrentText(MODE_LABELS["2up"])  # the default (CompositionSettings.mode)
         output_row.addWidget(self.mode_combo)
         output_row.addStretch(1)
         layout.addLayout(output_row)
@@ -231,15 +237,15 @@ class ControlsPanel(QWidget):
         zoom_layout.addWidget(self.zoom_label)
         layout.addWidget(zoom_box)
 
-        gap_box = QGroupBox("Gap between pages")
-        gap_layout = QHBoxLayout(gap_box)
+        self.gap_box = QGroupBox("Gap between pages")
+        gap_layout = QHBoxLayout(self.gap_box)
         self.gap_slider = QSlider(Qt.Orientation.Horizontal)
         self.gap_slider.setRange(0, int(GAP_MAX_CM * GAP_STEPS_PER_CM))
         self.gap_label = QLabel("0.0 cm")
         self.gap_label.setMinimumWidth(45)
         gap_layout.addWidget(self.gap_slider)
         gap_layout.addWidget(self.gap_label)
-        layout.addWidget(gap_box)
+        layout.addWidget(self.gap_box)
 
         self.crop_editor = OddEvenEditor(
             CropRow, unified_label="", odd_label="Odd pages", even_label="Even pages"
@@ -286,7 +292,7 @@ class ControlsPanel(QWidget):
         self.gap_slider.valueChanged.connect(self._on_gap_changed)
         self.sheet_combo.currentTextChanged.connect(self._emit_layout_changed)
         self.mode_combo.currentTextChanged.connect(self._emit_layout_changed)
-        self.mode_combo.currentTextChanged.connect(self._update_save_button_label)
+        self.mode_combo.currentTextChanged.connect(self._update_mode_dependent_ui)
         self.landscape_radio.toggled.connect(self._emit_layout_changed)
         self.crop_editor.changed.connect(self.changed)
         self.offset_editor.changed.connect(self.changed)
@@ -296,6 +302,7 @@ class ControlsPanel(QWidget):
         self.print_button.clicked.connect(self.print_clicked)
         self.profile_combo.activated.connect(self._on_profile_activated)
         self.show_margin_checkbox.toggled.connect(self.margin_guide_toggled)
+        self._update_mode_dependent_ui()
 
     def _on_profile_activated(self, index: int) -> None:
         """`activated` (unlike `currentTextChanged`) only fires on real user
@@ -351,9 +358,23 @@ class ControlsPanel(QWidget):
         self.changed.emit()
         self.layout_changed.emit()
 
-    def _update_save_button_label(self, *_args) -> None:
+    def _update_mode_dependent_ui(self, *_args) -> None:
+        """Everything whose wording or availability depends on the mode: the
+        Save button, the (1-up-irrelevant) gap, and what odd/even means for
+        the offset rows (left/right pane in 2-up/4-up, alternating sheets
+        in 1-up)."""
         mode = MODE_BY_LABEL[self.mode_combo.currentText()]
         self.save_button.setText(f"Save {MODE_LABELS[mode]} PDF…")
+        self.gap_box.setEnabled(mode != "1up")
+        if mode == "1up":
+            odd_label, even_label = "Odd pages", "Even pages"
+        else:
+            odd_label, even_label = "Left pane (odd)", "Right pane (even)"
+        self.offset_editor.odd_row.set_label(odd_label)
+        self.offset_editor.even_row.set_label(even_label)
+
+    def mode(self) -> ModeName:
+        return MODE_BY_LABEL[self.mode_combo.currentText()]
 
     def _on_zoom_changed(self, value: int) -> None:
         self.zoom_label.setText(f"{value}%")
@@ -382,7 +403,7 @@ class ControlsPanel(QWidget):
         self.blockSignals(False)
         self._current_profile_name = ""
         self._show_current_profile()  # "activated" only fires on user interaction, so this is safe
-        self._update_save_button_label()
+        self._update_mode_dependent_ui()
         self.changed.emit()
         self.layout_changed.emit()
 
@@ -414,7 +435,7 @@ class ControlsPanel(QWidget):
             settings.offset_mode, settings.unified_offset, settings.odd_offset, settings.even_offset
         )
         self.blockSignals(False)
-        self._update_save_button_label()
+        self._update_mode_dependent_ui()
 
     def settings(self) -> CompositionSettings:
         sheet_size: SheetSizeName = self.sheet_combo.currentText()  # type: ignore[assignment]

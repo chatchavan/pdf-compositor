@@ -1,6 +1,7 @@
 # PDF Compositor
 
-An app for composing a PDF print-out in 2-up (or 4-up) layout.
+An app for composing a PDF print-out in 2-up (or 4-up) layout, or for editing
+its page list in 1-up (one page per sheet, no combining).
 
 ## First time
 ```bash

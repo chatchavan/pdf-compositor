@@ -1,6 +1,7 @@
 ## Goal
-An app for composing a PDF print-out in 2-up (or 4-up) layout: drag in a PDF,
-tune zoom/gap/offset/orientation/sheet-size, edit the page list
+An app for composing a PDF print-out in 2-up (or 4-up) layout, or just editing
+the page list in 1-up (one page per sheet): drag in a PDF,
+tune zoom/gap/crop/offset/orientation/sheet-size, edit the page list
 (hide/delete/insert-blank/reorder) with full undo/redo, save/load named
 settings profiles, and save the composed output.
 
@@ -20,5 +21,5 @@ Build incrementally per spec and confirm each milestone; prefer modular refactor
 
 ## Plan
 See `PLAN.md` for the consolidated work-package backlog. All planned work
-packages (WP0–WP13) plus the settings/profiles backlog item are done as of
+packages (WP0–WP13, WP-A–WP-K) plus the settings/profiles backlog item are done as of
 this writing; treat new requests as new entries to add there.

@@ -30,7 +30,7 @@ from pdf2up.engine import (
 )
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.settings_store import SettingsStore
-from pdf2up.ui.controls_panel import ControlsPanel
+from pdf2up.ui.controls_panel import MODE_LABELS, ControlsPanel
 from pdf2up.ui.manage_profiles_dialog import ManageProfilesDialog
 from pdf2up.ui.native_print import print_pdf_bytes
 from pdf2up.ui.page_strip_panel import PageStripPanel
@@ -148,7 +148,7 @@ class MainWindow(QMainWindow):
         self._suspend_undo = True
         source_orientation = self.working.detect_source_orientation()
         self.controls.blockSignals(True)
-        self.controls.set_orientation(default_output_orientation(source_orientation))
+        self.controls.set_orientation(default_output_orientation(source_orientation, self.controls.mode()))
         self.controls.blockSignals(False)
         self._refit_zoom()
         self._suspend_undo = False
@@ -395,7 +395,10 @@ class MainWindow(QMainWindow):
         if self.working is None:
             QMessageBox.information(self, "No PDF loaded", "Open a PDF first.")
             return
-        path, _ = QFileDialog.getSaveFileName(self, "Save 2-up PDF", "", "PDF files (*.pdf)")
+        mode = self.controls.mode()
+        source = Path(self.working.source_path)
+        suggested = str(source.with_name(f"{source.stem}-{mode}.pdf"))
+        path, _ = QFileDialog.getSaveFileName(self, f"Save {MODE_LABELS[mode]} PDF", suggested, "PDF files (*.pdf)")
         if not path:
             return
         self.save_to(path)

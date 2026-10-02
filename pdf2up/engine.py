@@ -6,13 +6,16 @@ A `WorkingDocument` holds an ordered list of `PageItem`s derived from a source
 PDF. Items can be real source pages or user-inserted blank pages; deleting a
 page just removes its item from the list (the source file is never modified).
 
-Composing groups consecutive items onto sheets: 2 per sheet side by side
+Composing groups consecutive items onto sheets: 1 per sheet in "1up" mode
+(the page is just scaled/cropped/offset on its own sheet — useful for
+editing the page list without combining pages), 2 per sheet side by side
 (landscape) or stacked top/bottom (portrait) in "2up" mode, or 4 per sheet
 in a 2x2 grid in "4up" mode (sheet orientation only changes the physical
 paper there, not the grid shape). Panes are filled in row-major order, so
-odd 1-indexed working positions always land in the left column (both modes)
-and even positions in the right column — "odd/even" offset configs in the
-UI are equivalent to "left column/right column" offset configs.
+in "2up"/"4up" odd 1-indexed working positions always land in the left
+column and even positions in the right column — "odd/even" offset configs in
+the UI are equivalent to "left column/right column" offset configs there.
+In "1up" odd/even simply alternates between consecutive sheets.
 
 A `PageItem.hidden` source page is skipped entirely during composition —
 not rendered as an empty pane, but excluded from the sequence before
@@ -43,7 +46,7 @@ PT_PER_CM = PT_PER_MM * 10.0
 
 SheetSizeName = Literal["A4", "A3"]
 Orientation = Literal["landscape", "portrait"]
-Mode = Literal["2up", "4up"]
+Mode = Literal["1up", "2up", "4up"]
 
 # ISO 216 sizes in mm, portrait (width, height).
 PAPER_SIZES_MM: dict[SheetSizeName, tuple[float, float]] = {
@@ -81,10 +84,13 @@ def detect_source_orientation(doc: pymupdf.Document) -> Orientation:
     return "portrait" if portrait_count >= landscape_count else "landscape"
 
 
-def default_output_orientation(source_orientation: Orientation) -> Orientation:
+def default_output_orientation(source_orientation: Orientation, mode: Mode = "2up") -> Orientation:
     """The initial output-orientation toggle state for a given input
-    orientation: mirror it, since a same-orientation 2-up sheet would just
-    be a smaller copy of the input rather than a useful print layout."""
+    orientation: mirror it for 2-up/4-up, since a same-orientation sheet
+    would just be a smaller copy of the input rather than a useful print
+    layout. 1-up has no such layout, so it keeps the input's orientation."""
+    if mode == "1up":
+        return source_orientation
     return "landscape" if source_orientation == "portrait" else "portrait"
 
 
@@ -321,10 +327,15 @@ def _place_pane(
 
 def pane_boxes(settings: CompositionSettings) -> list[tuple[float, float, float, float]]:
     """The pane rects for one sheet, in the row-major fill order panes are
-    assigned to (position 1, 2, 3, ...): 2 panes for "2up" (side by side for
+    assigned to (position 1, 2, 3, ...): 1 pane (the whole sheet) for "1up",
+    2 panes for "2up" (side by side for
     landscape, stacked for portrait), or a 2x2 grid of 4 for "4up"
     (orientation only changes the sheet's own physical dimensions there)."""
     sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
+
+    if settings.mode == "1up":
+        return [(0.0, 0.0, sheet_w, sheet_h)]  # no gap: nothing to separate
+
     gap_pt = cm_to_pt(settings.gap_cm)
 
     if settings.mode == "4up":
@@ -388,7 +399,7 @@ def compose(
     page_limit: int | None = None,
 ) -> pymupdf.Document:
     """Build a new in-memory PDF with `working`'s *visible* items laid out
-    2-up or 4-up. Hidden items are skipped before pairing, so the remaining
+    1-up, 2-up or 4-up. Hidden items are skipped before pairing, so the remaining
     pages close up and re-pair around the gap (hiding page 2 of 3 in 2up
     mode pairs page 1 with page 3, rather than leaving page 1 alone).
 

@@ -16,6 +16,7 @@ from pdf2up.engine import (
     detect_source_orientation,
     fit_zoom,
     margin_guide_box,
+    pane_boxes,
     pane_size_pt,
     sheet_size_pt,
 )
@@ -656,3 +657,45 @@ def test_fit_zoom_grows_when_cropping_the_largest_page(working: WorkingDocument)
     plain = fit_zoom(working, CompositionSettings())
     cropped = fit_zoom(working, CompositionSettings(unified_crop=CropMargins(left_cm=2.0, right_cm=2.0)))
     assert cropped >= plain
+
+
+def test_1up_puts_each_page_on_its_own_sheet_filling_the_pane(working: WorkingDocument):
+    settings = CompositionSettings(mode="1up", orientation="portrait")
+    assert pane_boxes(settings) == [(0.0, 0.0, *sheet_size_pt("A4", "portrait"))]
+    out = compose(working, settings)
+    assert out.page_count == working.page_count
+    sheet_w, sheet_h = sheet_size_pt("A4", "portrait")
+    assert out[0].rect.width == pytest.approx(sheet_w)
+    assert out[0].rect.height == pytest.approx(sheet_h)
+    out.close()
+
+
+def test_1up_ignores_gap(working: WorkingDocument):
+    assert pane_boxes(CompositionSettings(mode="1up", gap_cm=3.0)) == pane_boxes(CompositionSettings(mode="1up"))
+
+
+def test_1up_skips_hidden_pages(working3: WorkingDocument):
+    working3.items[1].hidden = True
+    out = compose(working3, CompositionSettings(mode="1up"))
+    assert out.page_count == 2
+    out.close()
+
+
+def test_1up_odd_even_offset_alternates_between_sheets(working: WorkingDocument):
+    sheet_w, sheet_h = sheet_size_pt("A4")
+    pane = (0, 0, sheet_w, sheet_h)
+    base = compose(working, CompositionSettings(mode="1up", zoom=0.6))
+    out = compose(
+        working,
+        CompositionSettings(mode="1up", zoom=0.6, offset_mode="odd_even", odd_offset=OffsetXY(x_cm=1.0)),
+    )
+    assert content_bbox_pt(out[0], pane)[0] == pytest.approx(content_bbox_pt(base[0], pane)[0] + cm_to_pt(1.0), abs=1.0)
+    assert content_bbox_pt(out[1], pane)[0] == pytest.approx(content_bbox_pt(base[1], pane)[0], abs=1.0)
+    base.close()
+    out.close()
+
+
+def test_default_output_orientation_keeps_input_for_1up():
+    assert default_output_orientation("portrait", "1up") == "portrait"
+    assert default_output_orientation("landscape", "1up") == "landscape"
+    assert default_output_orientation("portrait", "4up") == "landscape"

@@ -212,5 +212,18 @@ single source of truth for "what's next" across sessions.
       `QTabWidget`; the print-safe-margin checkbox stays in the offset tab.
       Settings saved before this existed still load (crop defaults to none).
 
-All planned work packages (WP0–WP13, WP-A–WP-J) and the settings/profiles
+- [x] WP-K — "1-up" mode (`Mode = "1up"`): one page per sheet on the same
+      fixed A4/A3 sheet, scaled/cropped/offset like a 2-up pane (the pane is
+      the whole sheet), so the page list can be edited (hide/delete/blank/
+      reorder/rotate) without combining pages. Gap is ignored and its
+      control disabled; odd/even crop/offset alternates between consecutive
+      sheets and the offset rows are relabelled "Odd pages"/"Even pages"
+      (2-up/4-up keep "Left pane (odd)"/"Right pane (even)"). Opening a file
+      in 1-up keeps the input's orientation instead of mirroring it
+      (`default_output_orientation(..., mode)`). The Save dialog now
+      suggests `<source-stem>-<1up|2up|4up>.pdf` next to the source. Zoom
+      refits on every mode change (as before). No "match page size" option:
+      output pages are always the chosen sheet size.
+
+All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
 backlog item are now done. New requests should be added here as they come in.
