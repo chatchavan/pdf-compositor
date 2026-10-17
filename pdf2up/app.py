@@ -1,14 +1,61 @@
 import sys
 
+from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
 from pdf2up.ui.main_window import MainWindow
 
 
+def pdf_from_argv(argv: list[str]) -> str | None:
+    """The PDF to open at startup: the first non-option argument after the
+    program name (`python main.py file.pdf`, or the bundled executable run
+    with a path). Qt has already removed its own options from `argv`."""
+    for arg in argv[1:]:
+        if not arg.startswith("-"):
+            return arg
+    return None
+
+
+class CompositorApplication(QApplication):
+    """Opens PDFs handed over by macOS (`open -a "PDF Compositor" file.pdf`,
+    dropping on the Dock icon): Qt delivers the open-document Apple Event as
+    a QFileOpenEvent on the application. One that arrives before the window
+    exists is kept until `window` is set."""
+
+    def __init__(self, argv: list[str]) -> None:
+        super().__init__(argv)
+        self._window: MainWindow | None = None
+        self._pending: str | None = None
+
+    @property
+    def window(self) -> MainWindow | None:
+        return self._window
+
+    @window.setter
+    def window(self, window: MainWindow) -> None:
+        self._window = window
+        if self._pending:
+            path, self._pending = self._pending, None
+            window.open_file(path)
+
+    def event(self, e: QEvent) -> bool:  # noqa: N802 - Qt override
+        if e.type() == QEvent.Type.FileOpen and e.file():
+            if self._window is not None:
+                self._window.open_file(e.file())
+            else:
+                self._pending = e.file()
+            return True
+        return super().event(e)
+
+
 def main() -> int:
-    app = QApplication(sys.argv)
+    app = CompositorApplication(sys.argv)
     window = MainWindow()
     window.show()
+    path = pdf_from_argv(app.arguments())
+    if path:
+        window.open_file(path)
+    app.window = window
     return app.exec()
 
 
