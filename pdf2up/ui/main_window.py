@@ -133,6 +133,13 @@ class MainWindow(QMainWindow):
         if path:
             self._load(path)
 
+    def open_file(self, path: str) -> None:
+        """Loads a PDF handed over from outside (command line, macOS open-
+        document event) and brings the window to the front."""
+        self._load(path)
+        self.raise_()
+        self.activateWindow()
+
     def _load(self, path: str) -> None:
         try:
             new_working = WorkingDocument(path)

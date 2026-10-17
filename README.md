@@ -16,8 +16,12 @@ python main.py
 
 
 ```bash
-.venv/bin/python3 main.py 
+.venv/bin/python3 main.py
 ```
+
+Pass a PDF to open it right away: `.venv/bin/python3 main.py file.pdf`, or for
+the built app `open -a "PDF Compositor" file.pdf` (the macOS open-document
+event; also works when the app is already running).
 
 ## Build a standalone .app
 
