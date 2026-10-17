@@ -112,7 +112,7 @@ class MainWindow(QMainWindow):
         self.controls.profile_selected.connect(self._on_profile_selected)
         self.controls.profile_save_requested.connect(self._on_save_profile_requested)
         self.controls.profile_manage_requested.connect(self._on_manage_profiles_clicked)
-        self.controls.margin_guide_toggled.connect(self._on_margin_guide_toggled)
+        self.controls.margin_guide_changed.connect(self._update_margin_guides)
 
         self.undo_manager.changed.connect(self._update_undo_redo_buttons)
         self._update_undo_redo_buttons()
@@ -255,16 +255,13 @@ class MainWindow(QMainWindow):
 
     # ---- print-safe-margin guide overlay --------------------------------
 
-    def _on_margin_guide_toggled(self, _checked: bool) -> None:
-        self._update_margin_guides()
-
     def _update_margin_guides(self) -> None:
         if not self.controls.show_margin_checkbox.isChecked() or self.working is None:
             self.preview.set_margin_guides([])
             return
         settings = self.controls.settings()
         scale = PREVIEW_RENDER_DPI / 72.0
-        x0, y0, x1, y1 = margin_guide_box(settings)
+        x0, y0, x1, y1 = margin_guide_box(settings, self.controls.margin_mm_spin.value())
         rect = QRectF(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale)
         self.preview.set_margin_guides([rect])
 

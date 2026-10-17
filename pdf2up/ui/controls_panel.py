@@ -32,6 +32,8 @@ ZOOM_MIN_PCT = 10
 ZOOM_MAX_PCT = 200
 GAP_MAX_CM = 5.0
 CROP_MAX_CM = 15.0
+MARGIN_GUIDE_DEFAULT_MM = 8.0
+MARGIN_GUIDE_MAX_MM = 50.0
 
 MODE_LABELS: dict[ModeName, str] = {"1up": "1-up", "2up": "2-up", "4up": "4-up"}
 MODE_BY_LABEL = {label: mode for mode, label in MODE_LABELS.items()}
@@ -195,7 +197,7 @@ class ControlsPanel(QWidget):
     profile_selected = Signal(str)  # user picked a saved profile from the dropdown
     profile_save_requested = Signal(str)  # "Save…" picked; payload is the currently active profile name ("" if none)
     profile_manage_requested = Signal()  # "Manage…" picked
-    margin_guide_toggled = Signal(bool)  # a view-only preview aid, not part of CompositionSettings/undo
+    margin_guide_changed = Signal()  # shown/width changed; a view-only preview aid, not part of CompositionSettings/undo
 
     def __init__(self) -> None:
         super().__init__()
@@ -258,7 +260,17 @@ class ControlsPanel(QWidget):
         offset_tab_layout = QVBoxLayout(offset_tab)
         offset_tab_layout.addWidget(self.offset_editor)
         self.show_margin_checkbox = QCheckBox("Show print-safe margin")
-        offset_tab_layout.addWidget(self.show_margin_checkbox)
+        self.margin_mm_spin = QDoubleSpinBox()
+        self.margin_mm_spin.setRange(0.0, MARGIN_GUIDE_MAX_MM)
+        self.margin_mm_spin.setDecimals(1)
+        self.margin_mm_spin.setSingleStep(0.5)
+        self.margin_mm_spin.setSuffix(" mm")
+        self.margin_mm_spin.setValue(MARGIN_GUIDE_DEFAULT_MM)
+        margin_row = QHBoxLayout()
+        margin_row.addWidget(self.show_margin_checkbox)
+        margin_row.addWidget(self.margin_mm_spin)
+        margin_row.addStretch(1)
+        offset_tab_layout.addLayout(margin_row)
 
         crop_tab = QWidget()
         crop_tab_layout = QVBoxLayout(crop_tab)
@@ -301,7 +313,8 @@ class ControlsPanel(QWidget):
         self.save_button.clicked.connect(self.save_clicked)
         self.print_button.clicked.connect(self.print_clicked)
         self.profile_combo.activated.connect(self._on_profile_activated)
-        self.show_margin_checkbox.toggled.connect(self.margin_guide_toggled)
+        self.show_margin_checkbox.toggled.connect(self.margin_guide_changed)
+        self.margin_mm_spin.valueChanged.connect(self.margin_guide_changed)
         self._update_mode_dependent_ui()
 
     def _on_profile_activated(self, index: int) -> None:
