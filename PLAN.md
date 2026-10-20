@@ -225,5 +225,31 @@ single source of truth for "what's next" across sessions.
       refits on every mode change (as before). No "match page size" option:
       output pages are always the chosen sheet size.
 
+- [ ] WP-L — Page numbers stamped onto the composed output.
+  - [ ] WP-L1 — UI mock (controls layout for enable/start/first item/
+        template/font size/white box/corner + mm offsets, unified vs
+        odd/even with "Mirror from odd").
+  - [x] WP-L2 — Engine: `PageNumberSettings` / `PageNumberPlacement` /
+        `Corner` / `mirrored()` and `CompositionSettings.page_numbers`
+        (disabled by default). Every visible item (blanks included) at
+        visible position p >= `first_item` gets `n = start_number + (p -
+        first_item)`; `template` is `str.format(n=, total=)` with `total` =
+        last printed number, falling back to `str(n)` on a bad template.
+        Placed relative to the item's rect *as drawn on the sheet*
+        (post-crop/rotation/zoom/offset; blanks get the same rect via
+        `_pane_rect`), x/y in mm on paper (not zoom-scaled), positive =
+        inward from the corner, negative = outside the page, no clamping;
+        text always upright; odd/even by visible-position parity. Stamped
+        after all panes of a sheet, optionally on a white box (~1 mm pad).
+        Font: MuPDF's Helvetica embedded under the unique resource name
+        `pnumhelv` (plain `helv` can resolve to a `helv` resource inside
+        the embedded source XObject and get substituted). Numbering covers
+        all visible items even with `page_limit`, so previews match.
+        `settings_from_dict` round-trips it; old saved dicts load defaults.
+        Tests: `tests/test_page_numbers.py`.
+  - [ ] WP-L3 — UI wiring (settings panel controls, undo, profiles,
+        preview refresh).
+
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
-backlog item are now done. New requests should be added here as they come in.
+backlog item are done; WP-L is in progress. New requests should be added
+here as they come in.

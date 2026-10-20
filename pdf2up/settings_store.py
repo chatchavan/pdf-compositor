@@ -16,7 +16,7 @@ import json
 
 from PySide6.QtCore import QSettings
 
-from pdf2up.engine import CompositionSettings, CropMargins, OffsetXY
+from pdf2up.engine import CompositionSettings, CropMargins, OffsetXY, PageNumberPlacement, PageNumberSettings
 
 ORG_NAME = "pdf2up"
 APP_NAME = "PDF Compositor"
@@ -38,6 +38,12 @@ def settings_from_dict(data: dict) -> CompositionSettings:
     for crop_key in ("unified_crop", "odd_crop", "even_crop"):
         if crop_key in data and isinstance(data[crop_key], dict):
             data[crop_key] = CropMargins(**data[crop_key])
+    if isinstance(data.get("page_numbers"), dict):
+        pn = dict(data["page_numbers"])
+        for placement_key in ("unified", "odd", "even"):
+            if isinstance(pn.get(placement_key), dict):
+                pn[placement_key] = PageNumberPlacement(**pn[placement_key])
+        data["page_numbers"] = PageNumberSettings(**pn)
     return CompositionSettings(**data)
 
 

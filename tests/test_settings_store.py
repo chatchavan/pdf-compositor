@@ -3,8 +3,8 @@ import json
 import pytest
 from PySide6.QtCore import QSettings
 
-from pdf2up.engine import CompositionSettings, CropMargins, OffsetXY
-from pdf2up.settings_store import SettingsStore
+from pdf2up.engine import CompositionSettings, CropMargins, OffsetXY, PageNumberPlacement, PageNumberSettings
+from pdf2up.settings_store import SettingsStore, settings_from_dict, settings_to_dict
 
 
 @pytest.fixture()
@@ -145,3 +145,34 @@ def test_settings_saved_before_crop_existed_still_load(store: SettingsStore):
     assert loaded is not None
     assert loaded.sheet_size == "A3"
     assert loaded.unified_crop == CropMargins()
+
+
+def test_page_number_settings_roundtrip(store: SettingsStore):
+    settings = CompositionSettings(
+        page_numbers=PageNumberSettings(
+            enabled=True,
+            start_number=3,
+            first_item=2,
+            template="{n} / {total}",
+            font_size_pt=12.5,
+            white_box=True,
+            placement_mode="odd_even",
+            unified=PageNumberPlacement("top_left", 1.0, 2.0),
+            odd=PageNumberPlacement("bottom_left", -3.0, 4.0),
+            even=PageNumberPlacement("top_right", 5.0, -6.0),
+        )
+    )
+    store.save_profile("Numbered", settings)
+    loaded = store.load_profile("Numbered")
+    assert loaded == settings
+    assert isinstance(loaded.page_numbers.odd, PageNumberPlacement)
+    assert settings_from_dict(json.loads(json.dumps(settings_to_dict(settings)))) == settings
+
+
+def test_legacy_dict_without_page_numbers_loads_defaults():
+    data = settings_to_dict(CompositionSettings(zoom=0.4))
+    del data["page_numbers"]
+    loaded = settings_from_dict(data)
+    assert loaded.zoom == 0.4
+    assert loaded.page_numbers == PageNumberSettings()
+    assert loaded.page_numbers.enabled is False

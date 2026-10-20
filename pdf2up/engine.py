@@ -31,6 +31,10 @@ independent of the source page's own orientation; `page_size_pt()` and
 `max_page_size_pt()` return the post-rotation (possibly width/height
 swapped) bounding box, since that's what fitting/centering/blank-sizing
 need to reason about.
+
+`CompositionSettings.page_numbers` optionally stamps a number onto each
+visible item (blanks included), positioned relative to that item's rect as
+drawn on the sheet, in physical mm/pt that don't scale with zoom.
 """
 
 from __future__ import annotations
@@ -116,6 +120,59 @@ class CropMargins:
 
 OffsetMode = Literal["unified", "odd_even"]
 CropMode = Literal["unified", "odd_even"]
+Corner = Literal["top_left", "top_right", "bottom_left", "bottom_right"]
+PlacementMode = Literal["unified", "odd_even"]
+
+
+@dataclass
+class PageNumberPlacement:
+    """Where a page number sits relative to its page's rect *as drawn on the
+    sheet* (post-crop/rotation/zoom/offset). `x_mm`/`y_mm` are physical
+    distances on the paper (not scaled by zoom): positive moves inward from
+    `corner`, negative moves outward (outside the page)."""
+
+    corner: Corner = "bottom_right"
+    x_mm: float = 10.0
+    y_mm: float = 10.0
+
+
+_MIRRORED_CORNER: dict[str, Corner] = {
+    "top_left": "top_right",
+    "top_right": "top_left",
+    "bottom_left": "bottom_right",
+    "bottom_right": "bottom_left",
+}
+
+
+def mirrored(p: PageNumberPlacement) -> PageNumberPlacement:
+    """`p` with its corner flipped left<->right, same distances (for the
+    UI's "Mirror from odd" action)."""
+    return PageNumberPlacement(corner=_MIRRORED_CORNER[p.corner], x_mm=p.x_mm, y_mm=p.y_mm)
+
+
+@dataclass
+class PageNumberSettings:
+    """Page numbers stamped onto the composed output. `first_item` is the
+    1-indexed position among *visible* items (blanks included) where
+    numbering begins -- earlier items get no number; that item gets
+    `start_number`. `template` is formatted with `n` and `total` (the last
+    printed number); a malformed template falls back to plain `n`."""
+
+    enabled: bool = False
+    start_number: int = 1
+    first_item: int = 1
+    template: str = "{n}"
+    font_size_pt: float = 10.0
+    white_box: bool = False
+    placement_mode: PlacementMode = "unified"
+    unified: PageNumberPlacement = field(default_factory=PageNumberPlacement)
+    odd: PageNumberPlacement = field(default_factory=lambda: PageNumberPlacement(corner="bottom_left"))
+    even: PageNumberPlacement = field(default_factory=lambda: PageNumberPlacement(corner="bottom_right"))
+
+    def placement_for_position(self, position_1_indexed: int) -> PageNumberPlacement:
+        if self.placement_mode == "unified":
+            return self.unified
+        return self.odd if position_1_indexed % 2 == 1 else self.even
 
 MIN_CROPPED_SIZE_PT = 1.0  # a crop can never shrink a page below this (per axis)
 
@@ -135,6 +192,7 @@ class CompositionSettings:
     unified_crop: CropMargins = field(default_factory=CropMargins)
     odd_crop: CropMargins = field(default_factory=CropMargins)  # odd working positions
     even_crop: CropMargins = field(default_factory=CropMargins)  # even working positions
+    page_numbers: PageNumberSettings = field(default_factory=PageNumberSettings)
 
     def offset_for_position(self, position_1_indexed: int) -> OffsetXY:
         if self.offset_mode == "unified":
@@ -288,32 +346,43 @@ class WorkingDocument:
         return self._doc
 
 
+def _pane_rect(
+    size_pt: tuple[float, float],
+    box: tuple[float, float, float, float],
+    zoom: float,
+    offset: OffsetXY,
+) -> pymupdf.Rect:
+    """The rect an item occupies on the sheet: its effective (post-crop,
+    post-rotation) `size_pt` scaled by `zoom`, centered in `box`, then
+    shifted by `offset`. Computed identically for source and blank items."""
+    box_x0, box_y0, box_x1, box_y1 = box
+    w = size_pt[0] * zoom
+    h = size_pt[1] * zoom
+    x0 = box_x0 + (box_x1 - box_x0 - w) / 2 + cm_to_pt(offset.x_cm)
+    y0 = box_y0 + (box_y1 - box_y0 - h) / 2 + cm_to_pt(offset.y_cm)
+    return pymupdf.Rect(x0, y0, x0 + w, y0 + h)
+
+
 def _place_pane(
     sheet: pymupdf.Page,
-    src_doc: pymupdf.Document,
+    working: WorkingDocument,
     item: PageItem,
     box: tuple[float, float, float, float],
     zoom: float,
     offset: OffsetXY,
     crop: CropMargins,
-) -> None:
+) -> pymupdf.Rect:
+    """Draw `item` into `box` (blank items draw nothing) and return the rect
+    it occupies on the sheet -- the reference frame for its page number."""
+    # `page_size_pt` is the post-crop, post-rotation size; for a source page
+    # this is exactly the size of the `clip` region drawn below.
+    rect = _pane_rect(working.page_size_pt(item, crop), box, zoom, offset)
     if item.kind != "source":
-        return  # blank pane: leave the sheet empty there (hidden items never reach here -- compose() filters them out)
+        return rect  # blank pane: leave the sheet empty there (hidden items never reach here -- compose() filters them out)
 
-    box_x0, box_y0, box_x1, box_y1 = box
-    box_w = box_x1 - box_x0
-    box_h = box_y1 - box_y0
-
+    src_doc = working._source_doc()
     src_page = src_doc[item.source_index]
     clip = None if crop.is_zero() else crop_rect(src_page.rect, crop)
-    visible_rect = clip if clip is not None else src_page.rect
-    eff_w, eff_h = _rotated_size(visible_rect.width, visible_rect.height, item.rotation)
-    w = eff_w * zoom
-    h = eff_h * zoom
-
-    x0 = box_x0 + (box_w - w) / 2 + cm_to_pt(offset.x_cm)
-    y0 = box_y0 + (box_h - h) / 2 + cm_to_pt(offset.y_cm)
-    rect = pymupdf.Rect(x0, y0, x0 + w, y0 + h)
 
     # `rect` must already use the *rotated* (post-rotation) dimensions —
     # show_pdf_page fits the already-rotated content into it, not the raw
@@ -322,6 +391,93 @@ def _place_pane(
     # positive values (verified empirically), hence the negation here.
     sheet.show_pdf_page(
         rect, src_doc, item.source_index, keep_proportion=True, rotate=(-item.rotation) % 360, clip=clip
+    )
+    return rect
+
+
+# ---- page numbers -------------------------------------------------------
+
+# Registered under a unique resource name: inserting text with the base-14
+# name "helv" on a sheet that already embeds a source page (show_pdf_page)
+# can resolve to a "helv" font resource found inside that page's XObject,
+# making readers substitute a font. A uniquely named, embedded copy of
+# MuPDF's Helvetica (Nimbus Sans) avoids that clash.
+PAGE_NUMBER_FONT_NAME = "pnumhelv"
+PAGE_NUMBER_BOX_PADDING_MM = 1.0
+
+_page_number_font: pymupdf.Font | None = None
+
+
+def _pn_font() -> pymupdf.Font:
+    global _page_number_font
+    if _page_number_font is None:
+        _page_number_font = pymupdf.Font("helv")
+    return _page_number_font
+
+
+def format_page_number(template: str, n: int, total: int) -> str:
+    """`template.format(n=..., total=...)`, or `str(n)` if the template is
+    malformed (bad braces, unknown field, ...)."""
+    try:
+        return template.format(n=n, total=total)
+    except (ValueError, KeyError, IndexError, AttributeError, TypeError):
+        return str(n)
+
+
+def page_number_labels(pn: PageNumberSettings, visible_count: int) -> list[str | None]:
+    """The label for each visible position (index 0 = position 1), or None
+    for positions before `pn.first_item` (and for all when disabled)."""
+    if not pn.enabled:
+        return [None] * visible_count
+    first = max(1, pn.first_item)
+    numbered = max(0, visible_count - first + 1)
+    total = pn.start_number + numbered - 1
+    labels: list[str | None] = []
+    for pos in range(1, visible_count + 1):
+        if pos < first:
+            labels.append(None)
+        else:
+            labels.append(format_page_number(pn.template, pn.start_number + (pos - first), total))
+    return labels
+
+
+def page_number_text_rect(
+    page_rect: pymupdf.Rect, placement: PageNumberPlacement, text: str, font_size_pt: float
+) -> pymupdf.Rect:
+    """The tight (ascender-to-descender) bounding box of `text` placed per
+    `placement` relative to `page_rect`: the box's corner matching
+    `placement.corner` sits `x_mm`/`y_mm` inward from that page corner."""
+    font = _pn_font()
+    width = font.text_length(text, fontsize=font_size_pt)
+    height = (font.ascender - font.descender) * font_size_pt
+    dx = placement.x_mm * PT_PER_MM
+    dy = placement.y_mm * PT_PER_MM
+    if placement.corner.endswith("left"):
+        x0 = page_rect.x0 + dx
+    else:
+        x0 = page_rect.x1 - dx - width
+    if placement.corner.startswith("top"):
+        y0 = page_rect.y0 + dy
+    else:
+        y0 = page_rect.y1 - dy - height
+    return pymupdf.Rect(x0, y0, x0 + width, y0 + height)
+
+
+def _stamp_page_number(
+    sheet: pymupdf.Page, page_rect: pymupdf.Rect, placement: PageNumberPlacement, text: str, pn: PageNumberSettings
+) -> None:
+    if not text:
+        return
+    box = page_number_text_rect(page_rect, placement, text, pn.font_size_pt)
+    if pn.white_box:
+        pad = PAGE_NUMBER_BOX_PADDING_MM * PT_PER_MM
+        bg = pymupdf.Rect(box.x0 - pad, box.y0 - pad, box.x1 + pad, box.y1 + pad)
+        sheet.draw_rect(bg, color=None, fill=(1, 1, 1), width=0, overlay=True)
+    font = _pn_font()
+    sheet.insert_font(fontname=PAGE_NUMBER_FONT_NAME, fontbuffer=font.buffer)
+    baseline = box.y0 + font.ascender * pn.font_size_pt
+    sheet.insert_text(
+        (box.x0, baseline), text, fontname=PAGE_NUMBER_FONT_NAME, fontsize=pn.font_size_pt, color=(0, 0, 0)
     )
 
 
@@ -407,6 +563,9 @@ def compose(
     for a fast preview); pass None to compose the full document.
     """
     items = [item for item in working.items if not item.hidden]
+    # Numbered over *all* visible items, so {total} and the numbers in a
+    # page-limited preview match the full output.
+    labels = page_number_labels(settings.page_numbers, len(items))
     if page_limit is not None:
         items = items[:page_limit]
     sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
@@ -414,14 +573,20 @@ def compose(
     panes_per_sheet = len(boxes)
 
     out = pymupdf.open()
-    src_doc = working._source_doc()
+    pn = settings.page_numbers
 
     for k in range(0, len(items), panes_per_sheet):
         chunk = items[k : k + panes_per_sheet]
         sheet = out.new_page(width=sheet_w, height=sheet_h)
+        rects: list[pymupdf.Rect] = []
         for i, item in enumerate(chunk):
             offset = settings.offset_for_position(k + i + 1)
             crop = settings.crop_for_position(k + i + 1)
-            _place_pane(sheet, src_doc, item, boxes[i], settings.zoom, offset, crop)
+            rects.append(_place_pane(sheet, working, item, boxes[i], settings.zoom, offset, crop))
+        # Stamped after every pane is placed, so numbers sit on top of content.
+        for i, rect in enumerate(rects):
+            label = labels[k + i]
+            if label is not None:
+                _stamp_page_number(sheet, rect, pn.placement_for_position(k + i + 1), label, pn)
 
     return out
