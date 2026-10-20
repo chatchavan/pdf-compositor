@@ -225,10 +225,10 @@ single source of truth for "what's next" across sessions.
       refits on every mode change (as before). No "match page size" option:
       output pages are always the chosen sheet size.
 
-- [ ] WP-L — Page numbers stamped onto the composed output.
-  - [ ] WP-L1 — UI mock (controls layout for enable/start/first item/
-        template/font size/white box/corner + mm offsets, unified vs
-        odd/even with "Mirror from odd").
+- [x] WP-L — Page numbers stamped onto the composed output.
+  - [x] WP-L1 — UI mock, iterated as an interactive Claude Design canvas
+        (not in the repo) and approved: a third "Page #" tab; tabs renamed
+        "Crop" / "Offset" / "Page #" (full names as tooltips) so three fit.
   - [x] WP-L2 — Engine: `PageNumberSettings` / `PageNumberPlacement` /
         `Corner` / `mirrored()` and `CompositionSettings.page_numbers`
         (disabled by default). Every visible item (blanks included) at
@@ -247,9 +247,21 @@ single source of truth for "what's next" across sessions.
         all visible items even with `page_limit`, so previews match.
         `settings_from_dict` round-trips it; old saved dicts load defaults.
         Tests: `tests/test_page_numbers.py`.
-  - [ ] WP-L3 — UI wiring (settings panel controls, undo, profiles,
-        preview refresh).
+  - [x] WP-L3 — `pdf2up/ui/page_numbers_tab.py` (`PageNumbersTab`, a
+        frameless `QScrollArea` so the rows scroll instead of squashing in
+        a short window): enable checkbox (greys out the rest), start
+        number, start-at-item, template, size, white box, and the shared
+        `OddEvenEditor` (moved to `pdf2up/ui/odd_even_editor.py` to avoid
+        a circular import) of `PlacementRow`s = a 4-corner radio picker +
+        X/Y mm. "Mirror from odd → even" shows only in odd/even mode and
+        is a one-off copy (one undo entry). The template commits on
+        `editingFinished`, not per keystroke. Part of `ControlsPanel
+        .settings()`/`apply_settings()`/Reset settings, so undo, profiles,
+        last-used restore, preview, Save, Print and the CLI all pick it up.
+        Odd/even rows are relabelled in 1-up like the offset rows. Tests:
+        `tests/test_page_numbers_ui.py` (headless, incl. a MainWindow
+        preview/save/undo round trip).
 
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
-backlog item are done; WP-L is in progress. New requests should be added
+backlog item are done, plus WP-L (page numbers). New requests should be added
 here as they come in.

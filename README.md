@@ -1,7 +1,10 @@
 # PDF Compositor
 
 An app for composing a PDF print-out in 2-up (or 4-up) layout, or for editing
-its page list in 1-up (one page per sheet, no combining).
+its page list in 1-up (one page per sheet, no combining). Optionally stamps
+page numbers onto the output ("Page #" tab: start number, first numbered
+item, `{n}`/`{total}` text, corner + mm offset per odd/even page, optional
+white box to cover existing numbers).
 
 ## First time
 ```bash

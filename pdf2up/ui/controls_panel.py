@@ -1,5 +1,3 @@
-from typing import Callable
-
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -24,8 +22,11 @@ from pdf2up.engine import (
     Mode as ModeName,
     OffsetXY,
     Orientation as OrientationName,
+    PageNumberSettings,
     SheetSizeName,
 )
+from pdf2up.ui.odd_even_editor import OddEvenEditor
+from pdf2up.ui.page_numbers_tab import PageNumbersTab
 
 GAP_STEPS_PER_CM = 10  # slider is in 0.1cm units
 ZOOM_MIN_PCT = 10
@@ -124,70 +125,6 @@ class CropRow(QWidget):
         self.bottom_spin.setValue(crop.bottom_cm)
 
 
-class OddEvenEditor(QWidget):
-    """A "Same for all pages" / "Different for odd/even" radio pair plus the
-    one-or-two value rows it switches between. `row_factory(label)` builds
-    each row, which must expose `changed`, `value()` and `set_value()`."""
-
-    changed = Signal()
-
-    def __init__(
-        self,
-        row_factory: Callable[[str], QWidget],
-        unified_label: str,
-        odd_label: str,
-        even_label: str,
-    ) -> None:
-        super().__init__()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-
-        mode_row = QHBoxLayout()
-        self.unified_radio = QRadioButton("Same for all pages")
-        self.unified_radio.setChecked(True)
-        self.odd_even_radio = QRadioButton("Different for odd/even")
-        mode_row.addWidget(self.unified_radio)
-        mode_row.addWidget(self.odd_even_radio)
-        layout.addLayout(mode_row)
-
-        self.unified_row = row_factory(unified_label)
-        self.odd_row = row_factory(odd_label)
-        self.even_row = row_factory(even_label)
-        layout.addWidget(self.unified_row)
-        layout.addWidget(self.odd_row)
-        layout.addWidget(self.even_row)
-        layout.addStretch(1)
-        self._update_row_visibility()
-
-        self.unified_radio.toggled.connect(self._on_mode_toggled)
-        for row in (self.unified_row, self.odd_row, self.even_row):
-            row.changed.connect(self.changed)
-
-    def _update_row_visibility(self) -> None:
-        unified = self.unified_radio.isChecked()
-        self.unified_row.setVisible(unified)
-        self.odd_row.setVisible(not unified)
-        self.even_row.setVisible(not unified)
-
-    def _on_mode_toggled(self, _checked: bool) -> None:
-        self._update_row_visibility()
-        self.changed.emit()
-
-    def mode(self) -> str:
-        return "unified" if self.unified_radio.isChecked() else "odd_even"
-
-    def set_state(self, mode: str, unified, odd, even) -> None:
-        """Restore every widget without emitting `changed` of its own."""
-        self.blockSignals(True)
-        self.unified_radio.setChecked(mode == "unified")
-        self.odd_even_radio.setChecked(mode != "unified")
-        self._update_row_visibility()
-        self.unified_row.set_value(unified)
-        self.odd_row.set_value(odd)
-        self.even_row.set_value(even)
-        self.blockSignals(False)
-
-
 class ControlsPanel(QWidget):
     changed = Signal()  # any setting changed -> live preview should update
     layout_changed = Signal()  # sheet size/orientation/mode changed -> zoom may need refitting
@@ -276,9 +213,15 @@ class ControlsPanel(QWidget):
         crop_tab_layout = QVBoxLayout(crop_tab)
         crop_tab_layout.addWidget(self.crop_editor)
 
+        self.page_numbers_tab = PageNumbersTab()
+
         self.tabs = QTabWidget()
-        self.tabs.addTab(crop_tab, "Crop (before composing)")
-        self.tabs.addTab(offset_tab, "Position offset")
+        self.tabs.addTab(crop_tab, "Crop")
+        self.tabs.setTabToolTip(0, "Crop each page before composing")
+        self.tabs.addTab(offset_tab, "Offset")
+        self.tabs.setTabToolTip(1, "Position offset")
+        self.tabs.addTab(self.page_numbers_tab, "Page #")
+        self.tabs.setTabToolTip(2, "Page numbers on the composed output")
         layout.addWidget(self.tabs)
 
         self.reset_settings_button = QPushButton("Reset settings")
@@ -308,6 +251,7 @@ class ControlsPanel(QWidget):
         self.landscape_radio.toggled.connect(self._emit_layout_changed)
         self.crop_editor.changed.connect(self.changed)
         self.offset_editor.changed.connect(self.changed)
+        self.page_numbers_tab.changed.connect(self.changed)
         self.reset_settings_button.clicked.connect(self._on_reset_settings)
         self.open_button.clicked.connect(self.open_clicked)
         self.save_button.clicked.connect(self.save_clicked)
@@ -385,6 +329,7 @@ class ControlsPanel(QWidget):
             odd_label, even_label = "Left pane (odd)", "Right pane (even)"
         self.offset_editor.odd_row.set_label(odd_label)
         self.offset_editor.even_row.set_label(even_label)
+        self.page_numbers_tab.set_odd_even_labels(odd_label, even_label)
 
     def mode(self) -> ModeName:
         return MODE_BY_LABEL[self.mode_combo.currentText()]
@@ -399,7 +344,7 @@ class ControlsPanel(QWidget):
         self.changed.emit()
 
     def _on_reset_settings(self) -> None:
-        """Resets zoom/gap/crop/offset/sheet-size/orientation/mode only —
+        """Resets zoom/gap/crop/offset/page-numbers/sheet-size/orientation/mode only —
         separate from the page strip's own Reset (which resets page edits).
         All the underlying widget signals are suppressed so this is a
         single atomic change for live-preview and undo purposes."""
@@ -413,6 +358,7 @@ class ControlsPanel(QWidget):
         self.gap_label.setText("0.0 cm")
         self.crop_editor.set_state("unified", CropMargins(), CropMargins(), CropMargins())
         self.offset_editor.set_state("unified", OffsetXY(), OffsetXY(), OffsetXY())
+        self.page_numbers_tab.set_value(PageNumberSettings())
         self.blockSignals(False)
         self._current_profile_name = ""
         self._show_current_profile()  # "activated" only fires on user interaction, so this is safe
@@ -447,6 +393,7 @@ class ControlsPanel(QWidget):
         self.offset_editor.set_state(
             settings.offset_mode, settings.unified_offset, settings.odd_offset, settings.even_offset
         )
+        self.page_numbers_tab.set_value(settings.page_numbers)
         self.blockSignals(False)
         self._update_mode_dependent_ui()
 
@@ -468,4 +415,5 @@ class ControlsPanel(QWidget):
             unified_crop=self.crop_editor.unified_row.value(),
             odd_crop=self.crop_editor.odd_row.value(),
             even_crop=self.crop_editor.even_row.value(),
+            page_numbers=self.page_numbers_tab.value(),
         )
