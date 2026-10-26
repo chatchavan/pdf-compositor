@@ -39,7 +39,7 @@ drawn on the sheet, in physical mm/pt that don't scale with zoom.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 
@@ -541,8 +541,10 @@ def margin_guide_box(settings: CompositionSettings, margin_mm: float = 8.0) -> t
 def fit_zoom(working: WorkingDocument, settings: CompositionSettings) -> float:
     """The largest zoom factor that keeps every current page within its
     pane box (no overlap into neighboring panes), for use as a sane default
-    instead of a literal 100%."""
-    pane_w, pane_h = pane_size_pt(settings)
+    instead of a literal 100%. A negative gap is ignored here: it widens the
+    panes so the pages can overlap toward the center, which is a deliberate
+    choice the fitted zoom shouldn't grow to fill."""
+    pane_w, pane_h = pane_size_pt(replace(settings, gap_cm=max(settings.gap_cm, 0.0)))
     src_w, src_h = working.max_page_size_pt(settings)
     if src_w <= 0 or src_h <= 0:
         return 1.0

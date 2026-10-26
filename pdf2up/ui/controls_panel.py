@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QRadioButton,
     QSlider,
+    QSpinBox,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -31,7 +32,7 @@ from pdf2up.ui.page_numbers_tab import PageNumbersTab
 GAP_STEPS_PER_CM = 10  # slider is in 0.1cm units
 ZOOM_MIN_PCT = 10
 ZOOM_MAX_PCT = 200
-GAP_MAX_CM = 5.0
+GAP_MAX_CM = 5.0  # the gap range is symmetric: negative pulls the panes toward the center
 CROP_MAX_CM = 15.0
 MARGIN_GUIDE_DEFAULT_MM = 8.0
 MARGIN_GUIDE_MAX_MM = 50.0
@@ -170,20 +171,29 @@ class ControlsPanel(QWidget):
         self.zoom_slider = QSlider(Qt.Orientation.Horizontal)
         self.zoom_slider.setRange(ZOOM_MIN_PCT, ZOOM_MAX_PCT)
         self.zoom_slider.setValue(100)
-        self.zoom_label = QLabel("100%")
-        self.zoom_label.setMinimumWidth(45)
+        self.zoom_spin = QSpinBox()
+        self.zoom_spin.setRange(ZOOM_MIN_PCT, ZOOM_MAX_PCT)
+        self.zoom_spin.setSuffix("%")
+        self.zoom_spin.setValue(100)
+        self.zoom_spin.setKeyboardTracking(False)  # one change (and undo step) per committed entry, not per keystroke
         zoom_layout.addWidget(self.zoom_slider)
-        zoom_layout.addWidget(self.zoom_label)
+        zoom_layout.addWidget(self.zoom_spin)
         layout.addWidget(zoom_box)
 
         self.gap_box = QGroupBox("Gap between pages")
         gap_layout = QHBoxLayout(self.gap_box)
         self.gap_slider = QSlider(Qt.Orientation.Horizontal)
-        self.gap_slider.setRange(0, int(GAP_MAX_CM * GAP_STEPS_PER_CM))
-        self.gap_label = QLabel("0.0 cm")
-        self.gap_label.setMinimumWidth(45)
+        self.gap_slider.setRange(-int(GAP_MAX_CM * GAP_STEPS_PER_CM), int(GAP_MAX_CM * GAP_STEPS_PER_CM))
+        self.gap_slider.setToolTip("Negative values pull the pages toward the center (they may overlap)")
+        self.gap_spin = QDoubleSpinBox()
+        self.gap_spin.setRange(-GAP_MAX_CM, GAP_MAX_CM)
+        self.gap_spin.setDecimals(1)
+        self.gap_spin.setSingleStep(0.1)
+        self.gap_spin.setSuffix(" cm")
+        self.gap_spin.setKeyboardTracking(False)
+        self.gap_spin.setToolTip(self.gap_slider.toolTip())
         gap_layout.addWidget(self.gap_slider)
-        gap_layout.addWidget(self.gap_label)
+        gap_layout.addWidget(self.gap_spin)
         layout.addWidget(self.gap_box)
 
         self.crop_editor = OddEvenEditor(
@@ -245,6 +255,10 @@ class ControlsPanel(QWidget):
 
         self.zoom_slider.valueChanged.connect(self._on_zoom_changed)
         self.gap_slider.valueChanged.connect(self._on_gap_changed)
+        # The number fields drive the sliders, which stay the single source of
+        # truth for settings() and emit `changed`.
+        self.zoom_spin.valueChanged.connect(self.zoom_slider.setValue)
+        self.gap_spin.valueChanged.connect(lambda cm: self.gap_slider.setValue(round(cm * GAP_STEPS_PER_CM)))
         self.sheet_combo.currentTextChanged.connect(self._emit_layout_changed)
         self.mode_combo.currentTextChanged.connect(self._emit_layout_changed)
         self.mode_combo.currentTextChanged.connect(self._update_mode_dependent_ui)
@@ -334,13 +348,21 @@ class ControlsPanel(QWidget):
     def mode(self) -> ModeName:
         return MODE_BY_LABEL[self.mode_combo.currentText()]
 
-    def _on_zoom_changed(self, value: int) -> None:
-        self.zoom_label.setText(f"{value}%")
+    def _sync_spins(self) -> None:
+        """Mirror the sliders into their number fields without echoing back."""
+        self.zoom_spin.blockSignals(True)
+        self.zoom_spin.setValue(self.zoom_slider.value())
+        self.zoom_spin.blockSignals(False)
+        self.gap_spin.blockSignals(True)
+        self.gap_spin.setValue(self.gap_slider.value() / GAP_STEPS_PER_CM)
+        self.gap_spin.blockSignals(False)
+
+    def _on_zoom_changed(self, _value: int) -> None:
+        self._sync_spins()
         self.changed.emit()
 
-    def _on_gap_changed(self, value: int) -> None:
-        cm = value / GAP_STEPS_PER_CM
-        self.gap_label.setText(f"{cm:.1f} cm")
+    def _on_gap_changed(self, _value: int) -> None:
+        self._sync_spins()
         self.changed.emit()
 
     def _on_reset_settings(self) -> None:
@@ -353,9 +375,8 @@ class ControlsPanel(QWidget):
         self.mode_combo.setCurrentText(MODE_LABELS["2up"])
         self.landscape_radio.setChecked(True)
         self.zoom_slider.setValue(100)
-        self.zoom_label.setText("100%")
         self.gap_slider.setValue(0)
-        self.gap_label.setText("0.0 cm")
+        self._sync_spins()
         self.crop_editor.set_state("unified", CropMargins(), CropMargins(), CropMargins())
         self.offset_editor.set_state("unified", OffsetXY(), OffsetXY(), OffsetXY())
         self.page_numbers_tab.set_value(PageNumberSettings())
@@ -384,9 +405,8 @@ class ControlsPanel(QWidget):
         self.mode_combo.setCurrentText(MODE_LABELS[settings.mode])
         self.set_orientation(settings.orientation)
         self.zoom_slider.setValue(round(settings.zoom * 100))
-        self.zoom_label.setText(f"{round(settings.zoom * 100)}%")
         self.gap_slider.setValue(round(settings.gap_cm * GAP_STEPS_PER_CM))
-        self.gap_label.setText(f"{settings.gap_cm:.1f} cm")
+        self._sync_spins()
         self.crop_editor.set_state(
             settings.crop_mode, settings.unified_crop, settings.odd_crop, settings.even_crop
         )

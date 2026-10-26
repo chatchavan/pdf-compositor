@@ -699,3 +699,19 @@ def test_default_output_orientation_keeps_input_for_1up():
     assert default_output_orientation("portrait", "1up") == "portrait"
     assert default_output_orientation("landscape", "1up") == "landscape"
     assert default_output_orientation("portrait", "4up") == "landscape"
+
+
+def test_negative_gap_pulls_panes_toward_center():
+    sheet_w, _ = sheet_size_pt("A4")
+    (l0, _, l1, _), (r0, _, r1, _) = pane_boxes(CompositionSettings(gap_cm=-2.0))
+    # The panes overlap by |gap| around the center line, so each one's center
+    # sits |gap|/4 closer to the middle than with no gap.
+    assert l1 - r0 == pytest.approx(cm_to_pt(2.0))
+    assert (l0 + l1) / 2 == pytest.approx(sheet_w / 4 + cm_to_pt(0.5))
+    assert (r0 + r1) / 2 == pytest.approx(3 * sheet_w / 4 - cm_to_pt(0.5))
+
+
+def test_fit_zoom_ignores_negative_gap(working: WorkingDocument):
+    assert fit_zoom(working, CompositionSettings(gap_cm=-3.0)) == pytest.approx(
+        fit_zoom(working, CompositionSettings(gap_cm=0.0))
+    )

@@ -261,7 +261,15 @@ single source of truth for "what's next" across sessions.
         Odd/even rows are relabelled in 1-up like the offset rows. Tests:
         `tests/test_page_numbers_ui.py` (headless, incl. a MainWindow
         preview/save/undo round trip).
+- [x] WP-M — Negative gap + number fields for zoom/gap. The gap range is
+      now -5…+5 cm; a negative gap widens each pane so the pages are pulled
+      toward the center (and may overlap). `fit_zoom` treats a negative gap
+      as 0 so auto-fit doesn't grow pages to fill the overlap. The zoom/gap
+      value labels became spin boxes (keyboard tracking off: one undo step
+      per committed entry) that drive the sliders, which stay the source of
+      truth for `settings()`. Tests: `tests/test_controls_ui.py`, plus
+      negative-gap cases in `tests/test_engine.py`.
 
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
-backlog item are done, plus WP-L (page numbers). New requests should be added
-here as they come in.
+backlog item are done, plus WP-L (page numbers) and WP-M (negative gap,
+zoom/gap fields). New requests should be added here as they come in.
