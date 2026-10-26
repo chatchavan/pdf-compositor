@@ -1,8 +1,9 @@
 """Persisting composition settings across sessions.
 
-Two things are stored, both under the same QSettings-backed store:
+Three things are stored, all under the same QSettings-backed store:
 - The last-used settings, auto-restored the next time the app starts.
 - Named, savable/loadable profiles the user creates explicitly.
+- The last folder used by the Open and Save dialogs (one per dialog).
 
 Everything is JSON-encoded into plain string values rather than relying on
 QSettings' own QVariant marshaling for nested structures, so behavior is
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from pathlib import Path
 
 from PySide6.QtCore import QSettings
 
@@ -24,6 +26,7 @@ APP_NAME = "PDF Compositor"
 _LAST_USED_KEY = "last_used_settings"
 _PROFILES_KEY = "profiles"
 _PROFILE_ORDER_KEY = "profile_order"
+_LAST_DIR_KEY_PREFIX = "last_dir/"  # + "open" / "save"
 
 
 def settings_to_dict(settings: CompositionSettings) -> dict:
@@ -67,6 +70,17 @@ class SettingsStore:
 
     def save_last_used(self, settings: CompositionSettings) -> None:
         self._qsettings.setValue(_LAST_USED_KEY, json.dumps(settings_to_dict(settings)))
+
+    # ---- last-used dialog folders -----------------------------------------
+
+    def last_dir(self, action: str) -> str:
+        """The folder the `action` ("open"/"save") dialog last used, or ""
+        if none was recorded or it no longer exists."""
+        path = str(self._qsettings.value(_LAST_DIR_KEY_PREFIX + action, "") or "")
+        return path if path and Path(path).is_dir() else ""
+
+    def save_last_dir(self, action: str, folder: str) -> None:
+        self._qsettings.setValue(_LAST_DIR_KEY_PREFIX + action, folder)
 
     # ---- named profiles --------------------------------------------------
 

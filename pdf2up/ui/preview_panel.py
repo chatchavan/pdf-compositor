@@ -110,6 +110,11 @@ class PreviewPanel(QWidget):
         self.view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.view.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         self.view.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # QGraphicsView accepts drops by default and hands them to the (empty)
+        # scene, which rejects them -- so a PDF dropped onto an already-loaded
+        # preview would be refused. Opt out so drops reach this panel instead.
+        self.view.setAcceptDrops(False)
+        self.view.viewport().setAcceptDrops(False)
         self.view.setVisible(False)
         layout.addWidget(self.view, 1)
 

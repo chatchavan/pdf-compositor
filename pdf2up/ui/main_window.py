@@ -129,8 +129,10 @@ class MainWindow(QMainWindow):
     # ---- file loading ------------------------------------------------
 
     def _open_dialog(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Open PDF", "", "PDF files (*.pdf)")
+        start_dir = self.settings_store.last_dir("open")
+        path, _ = QFileDialog.getOpenFileName(self, "Open PDF", start_dir, "PDF files (*.pdf)")
         if path:
+            self.settings_store.save_last_dir("open", str(Path(path).parent))
             self._load(path)
 
     def open_file(self, path: str) -> None:
@@ -401,10 +403,12 @@ class MainWindow(QMainWindow):
             return
         mode = self.controls.mode()
         source = Path(self.working.source_path)
-        suggested = str(source.with_name(f"{source.stem}-{mode}.pdf"))
+        save_dir = Path(self.settings_store.last_dir("save") or source.parent)
+        suggested = str(save_dir / f"{source.stem}-{mode}.pdf")
         path, _ = QFileDialog.getSaveFileName(self, f"Save {MODE_LABELS[mode]} PDF", suggested, "PDF files (*.pdf)")
         if not path:
             return
+        self.settings_store.save_last_dir("save", str(Path(path).parent))
         self.save_to(path)
 
     def save_to(self, path: str) -> None:

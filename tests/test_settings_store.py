@@ -176,3 +176,18 @@ def test_legacy_dict_without_page_numbers_loads_defaults():
     assert loaded.zoom == 0.4
     assert loaded.page_numbers == PageNumberSettings()
     assert loaded.page_numbers.enabled is False
+
+
+def test_last_dir_is_remembered_per_action(store: SettingsStore, tmp_path):
+    assert store.last_dir("open") == ""
+    (tmp_path / "in").mkdir()
+    (tmp_path / "out").mkdir()
+    store.save_last_dir("open", str(tmp_path / "in"))
+    store.save_last_dir("save", str(tmp_path / "out"))
+    assert store.last_dir("open") == str(tmp_path / "in")
+    assert store.last_dir("save") == str(tmp_path / "out")
+
+
+def test_last_dir_ignores_a_folder_that_no_longer_exists(store: SettingsStore, tmp_path):
+    store.save_last_dir("open", str(tmp_path / "gone"))
+    assert store.last_dir("open") == ""

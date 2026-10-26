@@ -269,7 +269,20 @@ single source of truth for "what's next" across sessions.
       per committed entry) that drive the sliders, which stay the source of
       truth for `settings()`. Tests: `tests/test_controls_ui.py`, plus
       negative-gap cases in `tests/test_engine.py`.
+- [x] WP-N — Remembered dialog folders + drop onto a loaded preview. The
+      Open and Save dialogs each start in the folder they last used
+      (`SettingsStore.last_dir`/`save_last_dir`, QSettings keys
+      `last_dir/open` and `last_dir/save`; a folder that no longer exists
+      is ignored). Save keeps suggesting `<source stem>-<mode>.pdf`, in the
+      last save folder (or the source's folder the first time). Dropping a
+      PDF already worked on the empty preview but was refused once a file
+      was loaded: `QGraphicsView` accepts drops itself and hands them to
+      its empty scene, so its drops are now turned off and they reach
+      `PreviewPanel`. Tests: `tests/test_main_window_files.py` (drops are
+      sent to the window's `QWindow` so Qt picks the target), plus
+      `tests/test_settings_store.py`.
 
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
-backlog item are done, plus WP-L (page numbers) and WP-M (negative gap,
-zoom/gap fields). New requests should be added here as they come in.
+backlog item are done, plus WP-L (page numbers), WP-M (negative gap,
+zoom/gap fields) and WP-N (dialog folders, drop onto a loaded preview). New
+requests should be added here as they come in.
