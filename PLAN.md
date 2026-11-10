@@ -281,8 +281,23 @@ single source of truth for "what's next" across sessions.
       `PreviewPanel`. Tests: `tests/test_main_window_files.py` (drops are
       sent to the window's `QWindow` so Qt picks the target), plus
       `tests/test_settings_store.py`.
+- [x] WP-O — 4-up page order. `CompositionSettings.four_up_order`
+      (`rows_ltr` = Z, the old fixed order and the default; `rows_rtl`;
+      `columns_ltr` = И; `columns_rtl` = N) picks which grid cell each of the
+      four positions fills; `pane_boxes()` returns the cells in that order, so
+      compose, preview and page numbers follow it. UI: `PageOrderPicker`
+      (`pdf2up/ui/page_order_picker.py`), four exclusive icon buttons on the
+      Output row, shown only in 4-up. The icons are drawn with QPainter in
+      the style of the macOS print dialog's Layout Direction icons (SF
+      Symbols has no such glyph) and tinted with the palette text color. The
+      odd/even offset and page-number rows are relabelled per order
+      (left/right pane, right/left pane, or top/bottom row). Part of
+      settings, undo, profiles and Reset settings; old saved settings
+      without the field default to `rows_ltr`. Tests: `tests/test_engine.py`,
+      `tests/test_controls_ui.py`, `tests/test_settings_store.py`.
 
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
 backlog item are done, plus WP-L (page numbers), WP-M (negative gap,
-zoom/gap fields) and WP-N (dialog folders, drop onto a loaded preview). New
+zoom/gap fields) WP-N (dialog folders, drop onto a loaded preview) and WP-O (4-up page
+order). New
 requests should be added here as they come in.

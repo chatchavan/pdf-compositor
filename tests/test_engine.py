@@ -715,3 +715,30 @@ def test_fit_zoom_ignores_negative_gap(working: WorkingDocument):
     assert fit_zoom(working, CompositionSettings(gap_cm=-3.0)) == pytest.approx(
         fit_zoom(working, CompositionSettings(gap_cm=0.0))
     )
+
+
+@pytest.mark.parametrize(
+    "order, expected_cells",
+    [
+        ("rows_ltr", ["TL", "TR", "BL", "BR"]),
+        ("rows_rtl", ["TR", "TL", "BR", "BL"]),
+        ("columns_ltr", ["TL", "BL", "TR", "BR"]),
+        ("columns_rtl", ["TR", "BR", "TL", "BL"]),
+    ],
+)
+def test_four_up_order_fills_grid_cells(order, expected_cells):
+    settings = CompositionSettings(mode="4up", four_up_order=order, gap_cm=1.0)
+    sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
+
+    def cell(box):
+        x0, y0, _, _ = box
+        return ("T" if y0 < sheet_h / 2 else "B") + ("L" if x0 < sheet_w / 2 else "R")
+
+    assert [cell(b) for b in pane_boxes(settings)] == expected_cells
+
+
+def test_four_up_order_ignored_outside_4up():
+    for mode in ("1up", "2up"):
+        assert pane_boxes(CompositionSettings(mode=mode, four_up_order="columns_rtl")) == pane_boxes(
+            CompositionSettings(mode=mode)
+        )

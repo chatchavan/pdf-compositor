@@ -35,3 +35,21 @@ def test_sliders_and_apply_settings_update_number_fields(app):
     panel.apply_settings(CompositionSettings(zoom=0.8, gap_cm=-0.4))
     assert panel.zoom_spin.value() == 80
     assert panel.gap_spin.value() == pytest.approx(-0.4)
+
+
+def test_page_order_picker_is_4up_only_and_round_trips(app):
+    panel = ControlsPanel()
+    assert panel.page_order_picker.isHidden()
+    panel.apply_settings(CompositionSettings(mode="4up", four_up_order="columns_rtl"))
+    assert not panel.page_order_picker.isHidden()
+    assert panel.settings().four_up_order == "columns_rtl"
+    assert panel.offset_editor.odd_row._layout.labelForField(panel.offset_editor.odd_row.x_spin).text().startswith("Top row")
+
+    emitted = []
+    panel.changed.connect(lambda: emitted.append(True))
+    panel.page_order_picker.buttons["rows_rtl"].click()
+    assert panel.settings().four_up_order == "rows_rtl"
+    assert len(emitted) == 1
+
+    panel.reset_settings_button.click()
+    assert panel.settings().four_up_order == "rows_ltr"

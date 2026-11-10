@@ -11,10 +11,12 @@ Composing groups consecutive items onto sheets: 1 per sheet in "1up" mode
 editing the page list without combining pages), 2 per sheet side by side
 (landscape) or stacked top/bottom (portrait) in "2up" mode, or 4 per sheet
 in a 2x2 grid in "4up" mode (sheet orientation only changes the physical
-paper there, not the grid shape). Panes are filled in row-major order, so
-in "2up"/"4up" odd 1-indexed working positions always land in the left
-column and even positions in the right column — "odd/even" offset configs in
-the UI are equivalent to "left column/right column" offset configs there.
+paper there, not the grid shape). "2up" panes are filled left-to-right (or
+top-to-bottom), so odd 1-indexed working positions land in the first pane
+and even positions in the second. "4up" panes are filled in
+`CompositionSettings.four_up_order` (row by row or column by column,
+starting at the left or the right), so odd/even means left/right column
+for row orders and top/bottom row for column orders.
 In "1up" odd/even simply alternates between consecutive sheets.
 
 A `PageItem.hidden` source page is skipped entirely during composition —
@@ -51,6 +53,18 @@ PT_PER_CM = PT_PER_MM * 10.0
 SheetSizeName = Literal["A4", "A3"]
 Orientation = Literal["landscape", "portrait"]
 Mode = Literal["1up", "2up", "4up"]
+# Fill order of the 2x2 grid in "4up": rows (Z-shaped) or columns
+# (N-shaped), starting at the left (ltr) or right (rtl) column.
+FourUpOrder = Literal["rows_ltr", "rows_rtl", "columns_ltr", "columns_rtl"]
+FOUR_UP_ORDERS: tuple[FourUpOrder, ...] = ("rows_ltr", "rows_rtl", "columns_ltr", "columns_rtl")
+# Grid cell (0=top-left, 1=top-right, 2=bottom-left, 3=bottom-right) for
+# positions 1..4 on a sheet.
+_FOUR_UP_CELLS: dict[str, tuple[int, int, int, int]] = {
+    "rows_ltr": (0, 1, 2, 3),
+    "rows_rtl": (1, 0, 3, 2),
+    "columns_ltr": (0, 2, 1, 3),
+    "columns_rtl": (1, 3, 0, 2),
+}
 
 # ISO 216 sizes in mm, portrait (width, height).
 PAPER_SIZES_MM: dict[SheetSizeName, tuple[float, float]] = {
@@ -182,6 +196,7 @@ class CompositionSettings:
     sheet_size: SheetSizeName = "A4"
     orientation: Orientation = "landscape"
     mode: Mode = "2up"
+    four_up_order: FourUpOrder = "rows_ltr"  # only used in "4up"
     zoom: float = 1.0
     gap_cm: float = 0.0
     offset_mode: OffsetMode = "unified"
@@ -482,11 +497,12 @@ def _stamp_page_number(
 
 
 def pane_boxes(settings: CompositionSettings) -> list[tuple[float, float, float, float]]:
-    """The pane rects for one sheet, in the row-major fill order panes are
-    assigned to (position 1, 2, 3, ...): 1 pane (the whole sheet) for "1up",
+    """The pane rects for one sheet, in the fill order panes are assigned
+    to (position 1, 2, 3, ...): 1 pane (the whole sheet) for "1up",
     2 panes for "2up" (side by side for
-    landscape, stacked for portrait), or a 2x2 grid of 4 for "4up"
-    (orientation only changes the sheet's own physical dimensions there)."""
+    landscape, stacked for portrait), or a 2x2 grid of 4 for "4up" in
+    `settings.four_up_order` (orientation only changes the sheet's own
+    physical dimensions there)."""
     sheet_w, sheet_h = sheet_size_pt(settings.sheet_size, settings.orientation)
 
     if settings.mode == "1up":
@@ -497,12 +513,14 @@ def pane_boxes(settings: CompositionSettings) -> list[tuple[float, float, float,
     if settings.mode == "4up":
         col_w = (sheet_w - gap_pt) / 2
         row_h = (sheet_h - gap_pt) / 2
-        return [
+        cells = [
             (0.0, 0.0, col_w, row_h),
             (col_w + gap_pt, 0.0, sheet_w, row_h),
             (0.0, row_h + gap_pt, col_w, sheet_h),
             (col_w + gap_pt, row_h + gap_pt, sheet_w, sheet_h),
         ]
+        order = _FOUR_UP_CELLS.get(settings.four_up_order, _FOUR_UP_CELLS["rows_ltr"])
+        return [cells[i] for i in order]
 
     if settings.orientation == "landscape":
         half_w = (sheet_w - gap_pt) / 2

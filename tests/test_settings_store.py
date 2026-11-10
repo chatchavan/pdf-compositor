@@ -191,3 +191,11 @@ def test_last_dir_is_remembered_per_action(store: SettingsStore, tmp_path):
 def test_last_dir_ignores_a_folder_that_no_longer_exists(store: SettingsStore, tmp_path):
     store.save_last_dir("open", str(tmp_path / "gone"))
     assert store.last_dir("open") == ""
+
+
+def test_four_up_order_roundtrips_and_defaults_for_old_data(store: SettingsStore):
+    store.save_last_used(CompositionSettings(mode="4up", four_up_order="columns_ltr"))
+    assert store.load_last_used().four_up_order == "columns_ltr"
+    old = settings_to_dict(CompositionSettings())
+    del old["four_up_order"]  # saved before the option existed
+    assert settings_from_dict(old).four_up_order == "rows_ltr"

@@ -27,6 +27,7 @@ from pdf2up.engine import (
     SheetSizeName,
 )
 from pdf2up.ui.odd_even_editor import OddEvenEditor
+from pdf2up.ui.page_order_picker import PageOrderPicker
 from pdf2up.ui.page_numbers_tab import PageNumbersTab
 
 GAP_STEPS_PER_CM = 10  # slider is in 0.1cm units
@@ -154,6 +155,8 @@ class ControlsPanel(QWidget):
         self.mode_combo.addItems([MODE_LABELS["1up"], MODE_LABELS["2up"], MODE_LABELS["4up"]])
         self.mode_combo.setCurrentText(MODE_LABELS["2up"])  # the default (CompositionSettings.mode)
         output_row.addWidget(self.mode_combo)
+        self.page_order_picker = PageOrderPicker()  # 4-up only
+        output_row.addWidget(self.page_order_picker)
         output_row.addStretch(1)
         layout.addLayout(output_row)
 
@@ -263,6 +266,8 @@ class ControlsPanel(QWidget):
         self.mode_combo.currentTextChanged.connect(self._emit_layout_changed)
         self.mode_combo.currentTextChanged.connect(self._update_mode_dependent_ui)
         self.landscape_radio.toggled.connect(self._emit_layout_changed)
+        self.page_order_picker.changed.connect(self.changed)
+        self.page_order_picker.changed.connect(self._update_mode_dependent_ui)
         self.crop_editor.changed.connect(self.changed)
         self.offset_editor.changed.connect(self.changed)
         self.page_numbers_tab.changed.connect(self.changed)
@@ -331,14 +336,21 @@ class ControlsPanel(QWidget):
 
     def _update_mode_dependent_ui(self, *_args) -> None:
         """Everything whose wording or availability depends on the mode: the
-        Save button, the (1-up-irrelevant) gap, and what odd/even means for
-        the offset rows (left/right pane in 2-up/4-up, alternating sheets
-        in 1-up)."""
+        Save button, the (1-up-irrelevant) gap, the (4-up-only) page order,
+        and what odd/even means for the offset rows (alternating sheets in
+        1-up, left/right pane in 2-up, and in 4-up whichever column or row
+        the page order puts odd/even pages in)."""
         mode = MODE_BY_LABEL[self.mode_combo.currentText()]
         self.save_button.setText(f"Save {MODE_LABELS[mode]} PDF…")
         self.gap_box.setEnabled(mode != "1up")
+        self.page_order_picker.setVisible(mode == "4up")
+        order = self.page_order_picker.order()
         if mode == "1up":
             odd_label, even_label = "Odd pages", "Even pages"
+        elif mode == "4up" and order.startswith("columns"):
+            odd_label, even_label = "Top row (odd)", "Bottom row (even)"
+        elif mode == "4up" and order == "rows_rtl":
+            odd_label, even_label = "Right pane (odd)", "Left pane (even)"
         else:
             odd_label, even_label = "Left pane (odd)", "Right pane (even)"
         self.offset_editor.odd_row.set_label(odd_label)
@@ -373,6 +385,7 @@ class ControlsPanel(QWidget):
         self.blockSignals(True)
         self.sheet_combo.setCurrentText("A4")
         self.mode_combo.setCurrentText(MODE_LABELS["2up"])
+        self.page_order_picker.set_order("rows_ltr")
         self.landscape_radio.setChecked(True)
         self.zoom_slider.setValue(100)
         self.gap_slider.setValue(0)
@@ -403,6 +416,9 @@ class ControlsPanel(QWidget):
         self.blockSignals(True)
         self.sheet_combo.setCurrentText(settings.sheet_size)
         self.mode_combo.setCurrentText(MODE_LABELS[settings.mode])
+        self.page_order_picker.blockSignals(True)
+        self.page_order_picker.set_order(settings.four_up_order)
+        self.page_order_picker.blockSignals(False)
         self.set_orientation(settings.orientation)
         self.zoom_slider.setValue(round(settings.zoom * 100))
         self.gap_slider.setValue(round(settings.gap_cm * GAP_STEPS_PER_CM))
@@ -425,6 +441,7 @@ class ControlsPanel(QWidget):
             sheet_size=sheet_size,
             orientation=orientation,
             mode=mode,
+            four_up_order=self.page_order_picker.order(),
             zoom=self.zoom_slider.value() / 100.0,
             gap_cm=self.gap_slider.value() / GAP_STEPS_PER_CM,
             offset_mode=self.offset_editor.mode(),  # type: ignore[arg-type]
