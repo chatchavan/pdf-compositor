@@ -82,3 +82,18 @@ def test_open_and_save_dialogs_remember_their_folders(win, tmp_path, monkeypatch
     assert seen["open"] == str(SAMPLE.parent)
     assert seen["save"] == str(out_dir / f"{SAMPLE.stem}-2up.pdf")
     assert (out_dir / "x.pdf").exists()
+
+
+def test_cmd_p_opens_print_dialog(app, win, monkeypatch):
+    from PySide6.QtGui import QKeySequence
+    from PySide6.QtTest import QTest
+
+    calls = []
+    monkeypatch.setattr("pdf2up.ui.main_window.print_pdf_bytes", lambda data: calls.append(data) or False)
+    win._load(SAMPLE)
+    app.processEvents()
+    win.page_strip.setFocus()  # shortcut must work regardless of the focused child
+    app.processEvents()
+    QTest.keySequence(win.windowHandle(), QKeySequence(QKeySequence.StandardKey.Print))
+    app.processEvents()
+    assert len(calls) == 1 and calls[0][:5] == b"%PDF-"

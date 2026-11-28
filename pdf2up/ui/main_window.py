@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pymupdf
 from PySide6.QtCore import QRectF, Qt, QTimer
-from PySide6.QtGui import QPixmap
+from PySide6.QtGui import QAction, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -97,6 +97,13 @@ class MainWindow(QMainWindow):
         self.controls.open_clicked.connect(self._open_dialog)
         self.controls.save_clicked.connect(self._save_dialog)
         self.controls.print_clicked.connect(self._print_dialog)
+        # Cmd+P: window-wide, so it works whichever child widget has focus.
+        print_action = QAction("Print…", self)
+        print_action.setShortcut(QKeySequence.StandardKey.Print)
+        print_action.setShortcutContext(Qt.ShortcutContext.WindowShortcut)
+        print_action.triggered.connect(self._print_dialog)
+        self.addAction(print_action)
+        self.controls.print_button.setToolTip(f"Print… ({print_action.shortcut().toString(QKeySequence.SequenceFormat.NativeText)})")
         self.controls.zoom_slider.sliderPressed.connect(self._on_slider_pressed)
         self.controls.zoom_slider.sliderReleased.connect(self._on_slider_released)
         self.controls.gap_slider.sliderPressed.connect(self._on_slider_pressed)
