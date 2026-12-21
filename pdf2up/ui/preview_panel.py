@@ -10,10 +10,11 @@ stable across unrelated slider changes.
 
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
     QApplication,
+    QGraphicsItem,
     QGraphicsPixmapItem,
     QGraphicsRectItem,
     QGraphicsScene,
@@ -34,6 +35,113 @@ BUTTON_GAP_PX = 48  # "around the width of a button", between nav and zoom contr
 LARGE_GAP_PX = 100  # between zoom controls and undo/redo
 MARGIN_GUIDE_COLOR = QColor("#00bcd4")  # cyan
 SHEET_OUTLINE_COLOR = QColor("#888888")  # neutral gray, distinct from the margin guide
+PAGE_BOX_COLOR = QColor("#2979ff")  # blue dashed box around each page (drag to move, handles to crop)
+HANDLE_SIZE_PX = 9  # on-screen size of a crop handle, whatever the preview zoom
+
+# handle id -> (x fraction, y fraction) along the box, and its cursor
+_HANDLES: dict[str, tuple[float, float, Qt.CursorShape]] = {
+    "nw": (0.0, 0.0, Qt.CursorShape.SizeFDiagCursor),
+    "n": (0.5, 0.0, Qt.CursorShape.SizeVerCursor),
+    "ne": (1.0, 0.0, Qt.CursorShape.SizeBDiagCursor),
+    "w": (0.0, 0.5, Qt.CursorShape.SizeHorCursor),
+    "e": (1.0, 0.5, Qt.CursorShape.SizeHorCursor),
+    "sw": (0.0, 1.0, Qt.CursorShape.SizeBDiagCursor),
+    "s": (0.5, 1.0, Qt.CursorShape.SizeVerCursor),
+    "se": (1.0, 1.0, Qt.CursorShape.SizeFDiagCursor),
+}
+
+
+class _BoxHandle(QGraphicsRectItem):
+    """A small square on the box's edge/corner; forwards its mouse events
+    to the owning `_PageBoxItem`."""
+
+    def __init__(self, box: "_PageBoxItem", handle_id: str) -> None:
+        half = HANDLE_SIZE_PX / 2
+        super().__init__(QRectF(-half, -half, HANDLE_SIZE_PX, HANDLE_SIZE_PX), box)
+        self._box = box
+        self.handle_id = handle_id
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)  # constant on-screen size
+        self.setBrush(QBrush(Qt.GlobalColor.white))
+        self.setPen(QPen(PAGE_BOX_COLOR, 1))
+        self.setCursor(_HANDLES[handle_id][2])
+        self.setZValue(1)
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._box.begin_drag(self.handle_id, event.scenePos())
+            event.accept()
+        else:
+            event.ignore()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        self._box.drag_to(event.scenePos())
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self._box.end_drag()
+
+
+class _PageBoxItem(QGraphicsRectItem):
+    """The dashed box around one page on the sheet. Dragging its body moves
+    the page ("move"); dragging one of its eight handles crops it. The item
+    only reports pointer travel in scene pixels since the press -- what that
+    means for the settings is the main window's business -- and is then
+    re-laid-out from the recomposed result, so it never moves itself."""
+
+    def __init__(self, panel: "PreviewPanel", index: int) -> None:
+        super().__init__()
+        self._panel = panel
+        self.index = index
+        self._press: QPointF | None = None
+        self._handle_id = "move"
+        pen = QPen(PAGE_BOX_COLOR, 1.5, Qt.PenStyle.DashLine)
+        pen.setCosmetic(True)
+        self.setPen(pen)
+        self.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        self.setCursor(Qt.CursorShape.SizeAllCursor)
+        self.setZValue(8)
+        self.handles = {hid: _BoxHandle(self, hid) for hid in _HANDLES}
+
+    def set_geometry(self, rect: QRectF, can_crop: bool) -> None:
+        self.setRect(rect)
+        for hid, handle in self.handles.items():
+            fx, fy, _ = _HANDLES[hid]
+            handle.setPos(rect.left() + fx * rect.width(), rect.top() + fy * rect.height())
+            handle.setVisible(can_crop)
+
+    @property
+    def dragging(self) -> bool:
+        return self._press is not None
+
+    def begin_drag(self, handle_id: str, scene_pos: QPointF) -> None:
+        self._press = scene_pos
+        self._handle_id = handle_id
+        self._panel.box_drag_started.emit(self.index, handle_id)
+
+    def drag_to(self, scene_pos: QPointF) -> None:
+        if self._press is not None:
+            delta = scene_pos - self._press
+            self._panel.box_dragged.emit(delta.x(), delta.y())
+
+    def end_drag(self) -> None:
+        if self._press is not None:
+            self._press = None
+            self._panel.box_drag_finished.emit()
+
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        # Option/Alt-drag pans the view instead (the boxes cover most of it).
+        if event.button() == Qt.MouseButton.LeftButton and not (
+            event.modifiers() & Qt.KeyboardModifier.AltModifier
+        ):
+            self.begin_drag("move", event.scenePos())
+            event.accept()
+        else:
+            event.ignore()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802
+        self.drag_to(event.scenePos())
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802
+        self.end_drag()
 
 
 class _ClickableLabel(QLabel):
@@ -87,6 +195,11 @@ class _Spinner(QWidget):
 class PreviewPanel(QWidget):
     open_requested = Signal()
     file_dropped = Signal(str)
+    # Direct manipulation of the page boxes: (box index, handle id | "move"),
+    # then the pointer's travel since the press in scene pixels, then done.
+    box_drag_started = Signal(int, str)
+    box_dragged = Signal(float, float)
+    box_drag_finished = Signal()
 
     def __init__(self) -> None:
         super().__init__()
@@ -120,6 +233,7 @@ class PreviewPanel(QWidget):
 
         self._margin_guide_items: list[QGraphicsRectItem] = []
         self._sheet_outline_item: QGraphicsRectItem | None = None
+        self._page_box_items: list[_PageBoxItem] = []
         self._spinner = _Spinner(self.view.viewport())
 
         toolbar = QHBoxLayout()
@@ -227,6 +341,7 @@ class PreviewPanel(QWidget):
         self.pixmap_item.setPixmap(QPixmap())
         self.set_margin_guides([])
         self.set_sheet_outline(None)
+        self.set_page_boxes([])
         self.drop_hint.setVisible(True)
         self.view.setVisible(False)
         self.toolbar_widget.setVisible(False)
@@ -267,6 +382,21 @@ class PreviewPanel(QWidget):
             item = self.scene.addRect(rect, pen)
             item.setZValue(10)
             self._margin_guide_items.append(item)
+
+    # ---- draggable page boxes ---------------------------------------------
+
+    def set_page_boxes(self, boxes: list[tuple[QRectF, bool]]) -> None:
+        """One dashed, draggable box per page, as (rect in pixmap pixels,
+        croppable). Existing items are reused so that a box being dragged
+        survives the recomposition its own drag triggers."""
+        while len(self._page_box_items) > len(boxes):
+            self.scene.removeItem(self._page_box_items.pop())
+        for i, (rect, can_crop) in enumerate(boxes):
+            if i == len(self._page_box_items):
+                item = _PageBoxItem(self, i)
+                self.scene.addItem(item)
+                self._page_box_items.append(item)
+            self._page_box_items[i].set_geometry(rect, can_crop)
 
     # ---- busy indicator ------------------------------------------------
 

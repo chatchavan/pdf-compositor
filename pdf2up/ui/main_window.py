@@ -21,12 +21,16 @@ from pdf2up.autosave_store import autosave_filename, cleanup_old_autosaves, defa
 from pdf2up.engine import (
     CompositionSettings,
     PageItem,
+    PageBox,
     WorkingDocument,
     compose,
     default_output_orientation,
+    drag_page_box,
     fit_zoom,
     margin_guide_box,
+    pane_boxes,
     sheet_outline_box,
+    sheet_page_boxes,
 )
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
 from pdf2up.settings_store import SettingsStore
@@ -63,6 +67,8 @@ class MainWindow(QMainWindow):
         # a Print that matches this exactly is skipped by the printed-but-
         # unsaved autosave, since an explicit save already covers it.
         self._last_saved_state: tuple[CompositionSettings, list[PageItem]] | None = None
+        # While a page box is being dragged: the settings and boxes as they were at the press.
+        self._box_drag: tuple[CompositionSettings, list[PageBox], PageBox, str] | None = None
 
         try:
             removed = cleanup_old_autosaves(default_autosave_dir())
@@ -91,6 +97,9 @@ class MainWindow(QMainWindow):
 
         self.preview.open_requested.connect(self._open_dialog)
         self.preview.file_dropped.connect(self._load)
+        self.preview.box_drag_started.connect(self._on_box_drag_started)
+        self.preview.box_dragged.connect(self._on_box_dragged)
+        self.preview.box_drag_finished.connect(self._on_box_drag_finished)
 
         self.controls.changed.connect(self._on_controls_changed)
         self.controls.layout_changed.connect(self._refit_zoom)
@@ -182,11 +191,17 @@ class MainWindow(QMainWindow):
         document and redisplay the current sheet, preserving pan/zoom."""
         self._recompose(reset_view=False)
 
-    def _recompose(self, reset_view: bool) -> None:
+    def _recompose(self, reset_view: bool, current_sheet_only: bool = False) -> None:
+        """`current_sheet_only` composes just the sheets up to the current
+        one: enough for a live preview while dragging a page box, and much
+        cheaper on a long document. The full recompose follows on release."""
         if self.working is None:
             return
         settings = self.controls.settings()
-        new_composed = compose(self.working, settings, page_limit=None)
+        page_limit = None
+        if current_sheet_only:
+            page_limit = (self._current_sheet_index + 1) * len(pane_boxes(settings))
+        new_composed = compose(self.working, settings, page_limit=page_limit)
         if self._composed is not None:
             self._composed.close()
         self._composed = new_composed
@@ -220,6 +235,7 @@ class MainWindow(QMainWindow):
 
         self._update_margin_guides()
         self._update_sheet_outline()
+        self._update_page_boxes()
         self._schedule_prefetch(index)
 
     def _render_sheet_pixmap(self, index: int) -> QPixmap:
@@ -285,6 +301,46 @@ class MainWindow(QMainWindow):
         x0, y0, x1, y1 = sheet_outline_box(settings)
         rect = QRectF(x0 * scale, y0 * scale, (x1 - x0) * scale, (y1 - y0) * scale)
         self.preview.set_sheet_outline(rect)
+
+    # ---- draggable page boxes (move = offset, handles = crop) ----------------
+
+    def _current_page_boxes(self) -> list[PageBox]:
+        if self.working is None:
+            return []
+        return sheet_page_boxes(self.working, self.controls.settings(), self._current_sheet_index)
+
+    def _update_page_boxes(self) -> None:
+        scale = PREVIEW_RENDER_DPI / 72.0
+        self.preview.set_page_boxes(
+            [
+                (QRectF(b.rect.x0 * scale, b.rect.y0 * scale, b.rect.width * scale, b.rect.height * scale), b.can_crop)
+                for b in self._current_page_boxes()
+            ]
+        )
+
+    def _on_box_drag_started(self, index: int, handle: str) -> None:
+        boxes = self._current_page_boxes()
+        if self.working is None or index >= len(boxes):
+            return
+        self._box_drag = (copy.deepcopy(self.controls.settings()), boxes, boxes[index], handle)
+
+    def _on_box_dragged(self, dx_px: float, dy_px: float) -> None:
+        if self._box_drag is None or self.working is None:
+            return
+        base, _boxes, box, handle = self._box_drag
+        scale = PREVIEW_RENDER_DPI / 72.0
+        new_settings = drag_page_box(self.working, base, box, handle, dx_px / scale, dy_px / scale)  # type: ignore[arg-type]
+        if new_settings == self.controls.settings():
+            return
+        self.controls.apply_settings(new_settings)  # no signals: composed and committed here
+        self._recompose(reset_view=False, current_sheet_only=True)
+
+    def _on_box_drag_finished(self) -> None:
+        if self._box_drag is None:
+            return
+        self._box_drag = None
+        self._recompose(reset_view=False)
+        self._maybe_commit_settings_change()  # one undo step for the whole drag
 
     def _refit_zoom(self) -> None:
         """A control that changes pane geometry (sheet size/orientation/

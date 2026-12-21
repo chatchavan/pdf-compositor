@@ -225,6 +225,12 @@ class ControlsPanel(QWidget):
         crop_tab = QWidget()
         crop_tab_layout = QVBoxLayout(crop_tab)
         crop_tab_layout.addWidget(self.crop_editor)
+        self.remove_background_checkbox = QCheckBox("Remove page background")
+        self.remove_background_checkbox.setToolTip(
+            "Make white page backgrounds transparent, so a page that overlaps its neighbor "
+            "no longer hides it"
+        )
+        crop_tab_layout.addWidget(self.remove_background_checkbox)
 
         self.page_numbers_tab = PageNumbersTab()
 
@@ -270,6 +276,7 @@ class ControlsPanel(QWidget):
         self.page_order_picker.changed.connect(self._update_mode_dependent_ui)
         self.crop_editor.changed.connect(self.changed)
         self.offset_editor.changed.connect(self.changed)
+        self.remove_background_checkbox.toggled.connect(self.changed)
         self.page_numbers_tab.changed.connect(self.changed)
         self.reset_settings_button.clicked.connect(self._on_reset_settings)
         self.open_button.clicked.connect(self.open_clicked)
@@ -393,6 +400,7 @@ class ControlsPanel(QWidget):
         self.crop_editor.set_state("unified", CropMargins(), CropMargins(), CropMargins())
         self.offset_editor.set_state("unified", OffsetXY(), OffsetXY(), OffsetXY())
         self.page_numbers_tab.set_value(PageNumberSettings())
+        self.remove_background_checkbox.setChecked(False)
         self.blockSignals(False)
         self._current_profile_name = ""
         self._show_current_profile()  # "activated" only fires on user interaction, so this is safe
@@ -430,6 +438,7 @@ class ControlsPanel(QWidget):
             settings.offset_mode, settings.unified_offset, settings.odd_offset, settings.even_offset
         )
         self.page_numbers_tab.set_value(settings.page_numbers)
+        self.remove_background_checkbox.setChecked(settings.remove_background)
         self.blockSignals(False)
         self._update_mode_dependent_ui()
 
@@ -453,4 +462,5 @@ class ControlsPanel(QWidget):
             odd_crop=self.crop_editor.odd_row.value(),
             even_crop=self.crop_editor.even_row.value(),
             page_numbers=self.page_numbers_tab.value(),
+            remove_background=self.remove_background_checkbox.isChecked(),
         )

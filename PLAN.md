@@ -296,8 +296,25 @@ single source of truth for "what's next" across sessions.
       without the field default to `rows_ltr`. Tests: `tests/test_engine.py`,
       `tests/test_controls_ui.py`, `tests/test_settings_store.py`.
 
+- [x] WP-P — Remove page background. `CompositionSettings.remove_background`
+      (Crop tab checkbox). Each page is drawn as a transparency-group form
+      XObject blended with *Multiply* (`engine._multiply_blend`), so white
+      stops hiding the page it overlaps. Multiply rather than deleting the
+      page's white rectangle, so it also works for scans and for pages whose
+      white fill is drawn with its own graphics state. Part of settings,
+      undo, profiles and Reset settings. Tests: `tests/test_direct_manipulation.py`.
+- [x] WP-Q — Direct manipulation in the preview. A dashed blue box per page
+      on the shown sheet (`PreviewPanel.set_page_boxes`, `_PageBoxItem`);
+      dragging its body edits the offset, dragging one of the 8 handles
+      crops (`engine.drag_page_box`, pure and tested for all rotations: the
+      dragged edge follows the pointer, the opposite edges stay put, so the
+      offset is corrected too). Odd/even vs. unified settings are respected.
+      While dragging only the sheets up to the current one are recomposed;
+      release does the full recompose and one undo step. Option/Alt-drag
+      pans instead (boxes cover most of the view). Blank pages can only move.
+
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
 backlog item are done, plus WP-L (page numbers), WP-M (negative gap,
-zoom/gap fields) WP-N (dialog folders, drop onto a loaded preview) and WP-O (4-up page
-order). New
+zoom/gap fields) WP-N (dialog folders, drop onto a loaded preview), WP-O (4-up page
+order), WP-P (remove page background) and WP-Q (direct manipulation). New
 requests should be added here as they come in.

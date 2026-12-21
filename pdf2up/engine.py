@@ -41,6 +41,7 @@ drawn on the sheet, in physical mm/pt that don't scale with zoom.
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
@@ -208,6 +209,9 @@ class CompositionSettings:
     odd_crop: CropMargins = field(default_factory=CropMargins)  # odd working positions
     even_crop: CropMargins = field(default_factory=CropMargins)  # even working positions
     page_numbers: PageNumberSettings = field(default_factory=PageNumberSettings)
+    # Blend each page onto the sheet with "Multiply", so a white page
+    # background no longer hides the neighboring page it overlaps.
+    remove_background: bool = False
 
     def offset_for_position(self, position_1_indexed: int) -> OffsetXY:
         if self.offset_mode == "unified":
@@ -386,6 +390,7 @@ def _place_pane(
     zoom: float,
     offset: OffsetXY,
     crop: CropMargins,
+    remove_background: bool = False,
 ) -> pymupdf.Rect:
     """Draw `item` into `box` (blank items draw nothing) and return the rect
     it occupies on the sheet -- the reference frame for its page number."""
@@ -404,10 +409,35 @@ def _place_pane(
     # page. PageItem.rotation is degrees *clockwise* (the intuitive/UI
     # convention); show_pdf_page's own `rotate` is counter-clockwise for
     # positive values (verified empirically), hence the negation here.
-    sheet.show_pdf_page(
+    contents_before = set(sheet.get_contents())
+    form_xref = sheet.show_pdf_page(
         rect, src_doc, item.source_index, keep_proportion=True, rotate=(-item.rotation) % 360, clip=clip
     )
+    if remove_background:
+        _multiply_blend(sheet, form_xref, contents_before)
     return rect
+
+
+MULTIPLY_GS_NAME = "pdf2upMul"
+
+
+def _multiply_blend(sheet: pymupdf.Page, form_xref: int, contents_before: set[int]) -> None:
+    """Make the page just drawn by `show_pdf_page` blend with "Multiply":
+    white (the usual page background, whether a painted rectangle or a
+    scanned image) leaves what is underneath unchanged, everything else
+    darkens it like ink on transparent film. The form XObject has to be a
+    transparency *group* for this: otherwise the blend mode is applied to
+    each of its operators separately, and the page's own white rectangle
+    (usually drawn with its own graphics state) would still paint Normal."""
+    doc = sheet.parent
+    doc.xref_set_key(form_xref, "Group", "<</S/Transparency/CS/DeviceRGB/I true>>")
+    for xref in sheet.get_contents():
+        if xref not in contents_before:  # the stream that invokes the form
+            doc.update_stream(xref, b"q /" + MULTIPLY_GS_NAME.encode() + b" gs\n" + doc.xref_stream(xref) + b"\nQ\n")
+    # new_page() gives each sheet an indirect /Resources dict of its own.
+    kind, value = doc.xref_get_key(sheet.xref, "Resources")
+    assert kind == "xref"
+    doc.xref_set_key(int(value.split()[0]), "ExtGState/" + MULTIPLY_GS_NAME, "<</Type/ExtGState/BM/Multiply>>")
 
 
 # ---- page numbers -------------------------------------------------------
@@ -569,6 +599,131 @@ def fit_zoom(working: WorkingDocument, settings: CompositionSettings) -> float:
     return min(pane_w / src_w, pane_h / src_h)
 
 
+# ---- direct manipulation (preview boxes) ----------------------------------
+
+BoxHandle = Literal["move", "n", "s", "e", "w", "ne", "nw", "se", "sw"]
+OFFSET_LIMIT_CM = 10.0  # matches the Offset tab's range
+CROP_LIMIT_CM = 15.0  # matches the Crop tab's range
+
+
+@dataclass
+class PageBox:
+    """One page as drawn on a sheet, for the preview's draggable boxes.
+    `position` is the 1-indexed position among the visible items (what
+    odd/even and the per-position offset/crop are keyed on); `rect` is in
+    sheet points."""
+
+    position: int
+    item: PageItem
+    rect: pymupdf.Rect
+
+    @property
+    def can_crop(self) -> bool:
+        return self.item.kind == "source"
+
+
+def sheet_page_boxes(working: WorkingDocument, settings: CompositionSettings, sheet_index: int) -> list[PageBox]:
+    """Where each page of sheet `sheet_index` lands -- the same rects
+    `compose` draws into."""
+    items = [item for item in working.items if not item.hidden]
+    boxes = pane_boxes(settings)
+    first = sheet_index * len(boxes)
+    result: list[PageBox] = []
+    for i, item in enumerate(items[first : first + len(boxes)]):
+        position = first + i + 1
+        crop = settings.crop_for_position(position)
+        offset = settings.offset_for_position(position)
+        rect = _pane_rect(working.page_size_pt(item, crop), boxes[i], settings.zoom, offset)
+        result.append(PageBox(position=position, item=item, rect=rect))
+    return result
+
+
+# Which source-page margin a sheet edge trims, per clockwise item rotation
+# (a page rotated 90 degrees clockwise has its source bottom on the left).
+_SHEET_EDGE_TO_SOURCE_SIDE: dict[int, dict[str, str]] = {
+    0: {"left": "left", "right": "right", "top": "top", "bottom": "bottom"},
+    90: {"left": "bottom", "right": "top", "top": "left", "bottom": "right"},
+    180: {"left": "right", "right": "left", "top": "bottom", "bottom": "top"},
+    270: {"left": "top", "right": "bottom", "top": "right", "bottom": "left"},
+}
+
+
+def drag_page_box(
+    working: WorkingDocument,
+    settings: CompositionSettings,
+    box: PageBox,
+    handle: BoxHandle,
+    dx_pt: float,
+    dy_pt: float,
+) -> CompositionSettings:
+    """`settings` (as they were when the drag began, with `box` as then
+    drawn) after dragging `box` by (`dx_pt`, `dy_pt`) sheet points.
+
+    "move" shifts the page's offset. An edge/corner handle crops the page
+    so that the dragged edge follows the pointer while the opposite edges
+    stay put -- since a page is centered in its pane, that needs an offset
+    correction on top of the crop change. Crop and offset are edited for
+    the box's position only if the settings are per odd/even, otherwise
+    for all pages alike (that is what "same for all pages" means)."""
+    new = copy.deepcopy(settings)
+    offset = new.offset_for_position(box.position)
+    crop = new.crop_for_position(box.position)
+
+    if handle == "move":
+        offset.x_cm = _clamp(offset.x_cm + dx_pt / PT_PER_CM, -OFFSET_LIMIT_CM, OFFSET_LIMIT_CM)
+        offset.y_cm = _clamp(offset.y_cm + dy_pt / PT_PER_CM, -OFFSET_LIMIT_CM, OFFSET_LIMIT_CM)
+        return new
+    if not box.can_crop:
+        return new
+
+    src = working.source_page(box.item).rect
+    side_map = _SHEET_EDGE_TO_SOURCE_SIDE[box.item.rotation % 360]
+    # Inward travel of each dragged edge, in sheet points.
+    inward = {"left": 0.0, "right": 0.0, "top": 0.0, "bottom": 0.0}
+    if "w" in handle:
+        inward["left"] = dx_pt
+    if "e" in handle:
+        inward["right"] = -dx_pt
+    if "n" in handle:
+        inward["top"] = dy_pt
+    if "s" in handle:
+        inward["bottom"] = -dy_pt
+
+    margins = {"left": crop.left_cm, "right": crop.right_cm, "top": crop.top_cm, "bottom": crop.bottom_cm}
+    actual = {edge: 0.0 for edge in inward}
+    for edge, travel_pt in inward.items():
+        if not travel_pt:
+            continue
+        side = side_map[edge]
+        old_cm = margins[side]
+        opposite = margins[{"left": "right", "right": "left", "top": "bottom", "bottom": "top"}[side]]
+        extent_pt = src.width if side in ("left", "right") else src.height
+        limit = min(CROP_LIMIT_CM, max(0.0, (extent_pt - MIN_CROPPED_SIZE_PT) / PT_PER_CM - opposite))
+        new_cm = _clamp(old_cm + travel_pt / settings.zoom / PT_PER_CM, 0.0, limit)
+        margins[side] = new_cm
+        actual[edge] = (new_cm - old_cm) * PT_PER_CM * settings.zoom
+    crop.left_cm, crop.right_cm = margins["left"], margins["right"]
+    crop.top_cm, crop.bottom_cm = margins["top"], margins["bottom"]
+
+    # Re-center: keep every edge that wasn't dragged where it was.
+    new_rect = pymupdf.Rect(
+        box.rect.x0 + actual["left"],
+        box.rect.y0 + actual["top"],
+        box.rect.x1 - actual["right"],
+        box.rect.y1 - actual["bottom"],
+    )
+    pane = pane_boxes(settings)[(box.position - 1) % len(pane_boxes(settings))]
+    base_x0 = pane[0] + (pane[2] - pane[0] - new_rect.width) / 2
+    base_y0 = pane[1] + (pane[3] - pane[1] - new_rect.height) / 2
+    offset.x_cm = _clamp((new_rect.x0 - base_x0) / PT_PER_CM, -OFFSET_LIMIT_CM, OFFSET_LIMIT_CM)
+    offset.y_cm = _clamp((new_rect.y0 - base_y0) / PT_PER_CM, -OFFSET_LIMIT_CM, OFFSET_LIMIT_CM)
+    return new
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
 def compose(
     working: WorkingDocument,
     settings: CompositionSettings,
@@ -602,7 +757,9 @@ def compose(
         for i, item in enumerate(chunk):
             offset = settings.offset_for_position(k + i + 1)
             crop = settings.crop_for_position(k + i + 1)
-            rects.append(_place_pane(sheet, working, item, boxes[i], settings.zoom, offset, crop))
+            rects.append(
+                _place_pane(sheet, working, item, boxes[i], settings.zoom, offset, crop, settings.remove_background)
+            )
         # Stamped after every pane is placed, so numbers sit on top of content.
         for i, rect in enumerate(rects):
             label = labels[k + i]
