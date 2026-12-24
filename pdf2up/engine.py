@@ -720,6 +720,63 @@ def drag_page_box(
     return new
 
 
+def sheet_count(working: WorkingDocument, settings: CompositionSettings) -> int:
+    """How many sheets `compose` produces, without composing them."""
+    visible = sum(1 for item in working.items if not item.hidden)
+    return -(-visible // len(pane_boxes(settings)))
+
+
+# ---- layers for the live preview -------------------------------------------
+#
+# While something is dragged, the preview moves ready-made images of the pages
+# and their numbers instead of recomposing. These are the pieces it needs.
+
+
+def full_page_rect(working: WorkingDocument, settings: CompositionSettings, box: PageBox) -> pymupdf.Rect:
+    """Where the *uncropped* page of `box` would lie on the sheet; `box.rect`
+    is the part of it that the crop leaves visible."""
+    if box.item.kind != "source":
+        return pymupdf.Rect(box.rect)
+    src = working.source_page(box.item).rect
+    kept = crop_rect(src, settings.crop_for_position(box.position))
+    trimmed = {
+        "left": kept.x0 - src.x0,
+        "right": src.x1 - kept.x1,
+        "top": kept.y0 - src.y0,
+        "bottom": src.y1 - kept.y1,
+    }
+    side_map = _SHEET_EDGE_TO_SOURCE_SIDE[box.item.rotation % 360]
+    grow = {edge: trimmed[side] * settings.zoom for edge, side in side_map.items()}
+    r = box.rect
+    return pymupdf.Rect(r.x0 - grow["left"], r.y0 - grow["top"], r.x1 + grow["right"], r.y1 + grow["bottom"])
+
+
+def page_layer_doc(working: WorkingDocument, item: PageItem) -> pymupdf.Document:
+    """A one-page document with just `item`, uncropped, rotated, at 100%."""
+    w, h = working.page_size_pt(item)
+    doc = pymupdf.open()
+    page = doc.new_page(width=w, height=h)
+    _place_pane(page, working, item, (0.0, 0.0, w, h), 1.0, OffsetXY(), CropMargins())
+    return doc
+
+
+def number_layer_rect(page_rect: pymupdf.Rect, position: int, text: str, pn: PageNumberSettings) -> pymupdf.Rect:
+    """The area on the sheet that the page number (with its white box) covers."""
+    box = page_number_text_rect(page_rect, pn.placement_for_position(position), text, pn.font_size_pt)
+    pad = PAGE_NUMBER_BOX_PADDING_MM * PT_PER_MM
+    return pymupdf.Rect(box.x0 - pad, box.y0 - pad, box.x1 + pad, box.y1 + pad)
+
+
+def number_layer_doc(page_rect: pymupdf.Rect, position: int, text: str, pn: PageNumberSettings) -> pymupdf.Document:
+    """A one-page document showing exactly the `number_layer_rect` area."""
+    area = number_layer_rect(page_rect, position, text, pn)
+    doc = pymupdf.open()
+    page = doc.new_page(width=area.width, height=area.height)
+    shifted = page_rect + (-area.x0, -area.y0, -area.x0, -area.y0)
+    _stamp_page_number(page, shifted, pn.placement_for_position(position), text, pn)
+    return doc
+
+
 def _clamp(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
@@ -728,6 +785,7 @@ def compose(
     working: WorkingDocument,
     settings: CompositionSettings,
     page_limit: int | None = None,
+    sheet_index: int | None = None,
 ) -> pymupdf.Document:
     """Build a new in-memory PDF with `working`'s *visible* items laid out
     1-up, 2-up or 4-up. Hidden items are skipped before pairing, so the remaining
@@ -736,6 +794,9 @@ def compose(
 
     `page_limit` restricts composition to the first N visible items (used
     for a fast preview); pass None to compose the full document.
+    `sheet_index` composes only that sheet (a one-page document, identical
+    to that page of the full output), so its cost doesn't depend on how long
+    the document is.
     """
     items = [item for item in working.items if not item.hidden]
     # Numbered over *all* visible items, so {total} and the numbers in a
@@ -750,7 +811,10 @@ def compose(
     out = pymupdf.open()
     pn = settings.page_numbers
 
-    for k in range(0, len(items), panes_per_sheet):
+    starts = range(0, len(items), panes_per_sheet)
+    if sheet_index is not None:
+        starts = starts[sheet_index : sheet_index + 1]
+    for k in starts:
         chunk = items[k : k + panes_per_sheet]
         sheet = out.new_page(width=sheet_w, height=sheet_h)
         rects: list[pymupdf.Rect] = []

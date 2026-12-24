@@ -3,7 +3,7 @@ import logging
 from pathlib import Path
 
 import pymupdf
-from PySide6.QtCore import QRectF, Qt, QTimer
+from PySide6.QtCore import QEventLoop, QRectF, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -27,24 +27,37 @@ from pdf2up.engine import (
     default_output_orientation,
     drag_page_box,
     fit_zoom,
+    full_page_rect,
     margin_guide_box,
-    pane_boxes,
+    number_layer_doc,
+    number_layer_rect,
+    page_layer_doc,
+    page_number_labels,
+    sheet_count,
     sheet_outline_box,
     sheet_page_boxes,
 )
-from pdf2up.rendering import pymupdf_pixmap_to_qpixmap
+from pdf2up.rendering import pymupdf_pixmap_to_qpixmap, render_layer
 from pdf2up.settings_store import SettingsStore
 from pdf2up.ui.controls_panel import MODE_LABELS, ControlsPanel
 from pdf2up.ui.manage_profiles_dialog import ManageProfilesDialog
 from pdf2up.ui.native_print import print_pdf_bytes
 from pdf2up.ui.page_strip_panel import PageStripPanel
-from pdf2up.ui.preview_panel import PreviewPanel
+from pdf2up.ui.preview_panel import LiveLayer, PreviewPanel
 from pdf2up.ui.undo_manager import UndoManager
 
 log = logging.getLogger(__name__)
 
 PREVIEW_RENDER_DPI = 120
 LARGE_DOC_PAGE_THRESHOLD = 20  # show a busy dialog for Save above this many pages
+IDLE_DELAY_MS = 150  # pause before preparing images the user may need next
+LAYER_CACHE_SIZE = 12  # page images kept for live dragging
+
+
+def _to_scene(rect: pymupdf.Rect) -> QRectF:
+    """Sheet points -> the preview's scene pixels."""
+    scale = PREVIEW_RENDER_DPI / 72.0
+    return QRectF(rect.x0 * scale, rect.y0 * scale, rect.width * scale, rect.height * scale)
 
 
 class MainWindow(QMainWindow):
@@ -60,9 +73,17 @@ class MainWindow(QMainWindow):
         self._slider_dragging = False
         self._suspend_undo = False  # true while applying a snapshot or auto-refitting zoom
 
-        self._composed: pymupdf.Document | None = None  # the full composed output, kept in sync live
+        self._composed: pymupdf.Document | None = None  # the full output; None = stale, see _full_document
+        self._sheet_total = 0
         self._current_sheet_index = 0
         self._pixmap_cache: dict[int, QPixmap] = {}  # sheet index -> rendered pixmap (prefetch cache)
+        self._layer_cache: dict[tuple, QPixmap] = {}  # see _page_layer
+        # During a live drag: (page image, number label, number image) per page on the sheet.
+        self._live: list[tuple[QPixmap, str | None, QPixmap | None]] | None = None
+        self._idle_timer = QTimer(self)
+        self._idle_timer.setSingleShot(True)
+        self._idle_timer.setInterval(IDLE_DELAY_MS)
+        self._idle_timer.timeout.connect(self._on_idle)
         # (settings, page items) as of the last explicit "Save ... PDF..." --
         # a Print that matches this exactly is skipped by the printed-but-
         # unsaved autosave, since an explicit save already covers it.
@@ -168,6 +189,10 @@ class MainWindow(QMainWindow):
         if self.working is not None:
             self.working.close()
         self.working = new_working
+        self._invalidate_composed()
+        self._layer_cache.clear()
+        self._end_live()
+        self._box_drag = None
         self.undo_manager.clear()
 
         self._suspend_undo = True
@@ -187,43 +212,51 @@ class MainWindow(QMainWindow):
     # ---- live preview: full-document composition + sheet navigation ------
 
     def _update_preview_live(self) -> None:
-        """A setting or the page list changed -- recompose the whole
-        document and redisplay the current sheet, preserving pan/zoom."""
+        """A setting or the page list changed -- redisplay the current
+        sheet, preserving pan/zoom."""
         self._recompose(reset_view=False)
 
-    def _recompose(self, reset_view: bool, current_sheet_only: bool = False) -> None:
-        """`current_sheet_only` composes just the sheets up to the current
-        one: enough for a live preview while dragging a page box, and much
-        cheaper on a long document. The full recompose follows on release."""
+    def _recompose(self, reset_view: bool) -> None:
+        """Shows the current sheet as the settings and page list now stand.
+        Only that sheet is composed, so the cost doesn't grow with the
+        document; `_full_document` composes the rest when it is needed."""
         if self.working is None:
             return
-        settings = self.controls.settings()
-        page_limit = None
-        if current_sheet_only:
-            page_limit = (self._current_sheet_index + 1) * len(pane_boxes(settings))
-        new_composed = compose(self.working, settings, page_limit=page_limit)
-        if self._composed is not None:
-            self._composed.close()
-        self._composed = new_composed
-        self._pixmap_cache.clear()
-
-        total = self._composed.page_count
+        self._invalidate_composed()
+        self._sheet_total = sheet_count(self.working, self.controls.settings())
         if reset_view:
             self._current_sheet_index = 0
         else:
-            self._current_sheet_index = max(0, min(self._current_sheet_index, total - 1))
+            self._current_sheet_index = max(0, min(self._current_sheet_index, self._sheet_total - 1))
 
         self._show_current_sheet(reset_view=reset_view)
         self._update_nav_buttons()
 
+    def _invalidate_composed(self) -> None:
+        self._idle_timer.stop()
+        self._pixmap_cache.clear()
+        if self._composed is not None:
+            self._composed.close()
+            self._composed = None
+
+    def _full_document(self) -> pymupdf.Document:
+        """The complete output for Save and Print, composed on first use
+        after a change."""
+        assert self.working is not None
+        if self._composed is None:
+            self._composed = compose(self.working, self.controls.settings())
+        return self._composed
+
     def _show_current_sheet(self, reset_view: bool) -> None:
-        if self._composed is None or self._composed.page_count == 0:
+        if self.working is None or self._sheet_total == 0:
+            self._end_live()
             return
         index = self._current_sheet_index
         pixmap = self._pixmap_cache.get(index)
         if pixmap is None:
             self.preview.show_spinner()
-            QApplication.processEvents()
+            # Paint the spinner, but take no input: a drag must not start half-way through this.
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
             pixmap = self._render_sheet_pixmap(index)
             self._pixmap_cache[index] = pixmap
             self.preview.hide_spinner()
@@ -232,34 +265,98 @@ class MainWindow(QMainWindow):
             self.preview.load_pixmap(pixmap)
         else:
             self.preview.update_pixmap(pixmap)
+        self._end_live()
 
         self._update_margin_guides()
         self._update_sheet_outline()
         self._update_page_boxes()
-        self._schedule_prefetch(index)
+        self._idle_timer.start()
 
     def _render_sheet_pixmap(self, index: int) -> QPixmap:
-        assert self._composed is not None
-        return pymupdf_pixmap_to_qpixmap(self._composed[index].get_pixmap(dpi=PREVIEW_RENDER_DPI))
+        assert self.working is not None
+        sheet = compose(self.working, self.controls.settings(), sheet_index=index)
+        pixmap = pymupdf_pixmap_to_qpixmap(sheet[0].get_pixmap(dpi=PREVIEW_RENDER_DPI))
+        sheet.close()
+        return pixmap
 
-    def _schedule_prefetch(self, index: int) -> None:
-        """Buffer-compose the adjacent sheets in the background (deferred
-        to the next event-loop iteration so it doesn't delay showing the
-        current one) so Prev/Next usually feels instant; a rapid burst of
-        navigation that outpaces this just falls back to the synchronous
-        spinner path in _show_current_sheet."""
-        if self._composed is None:
+    def _on_idle(self) -> None:
+        """Prepares, one image per tick, what the user is likely to need
+        next: the page images for a drag on this sheet, then the adjacent
+        sheets for Prev/Next."""
+        if self.working is None or self._live is not None:
             return
-        for neighbor in (index - 1, index + 1):
-            if 0 <= neighbor < self._composed.page_count and neighbor not in self._pixmap_cache:
-                QTimer.singleShot(0, lambda n=neighbor: self._prefetch(n))
+        settings = self.controls.settings()
+        index = self._current_sheet_index
+        for box in self._current_page_boxes():
+            if self._layer_key(box.item, settings.zoom) not in self._layer_cache:
+                self._page_layer(box.item, settings.zoom)
+                self._idle_timer.start()
+                return
+        for neighbor in (index + 1, index - 1):
+            if 0 <= neighbor < self._sheet_total and neighbor not in self._pixmap_cache:
+                self._pixmap_cache[neighbor] = self._render_sheet_pixmap(neighbor)
+                self._idle_timer.start()
+                return
 
-    def _prefetch(self, index: int) -> None:
-        if self._composed is None or index in self._pixmap_cache:
-            return
-        if not (0 <= index < self._composed.page_count):
-            return
-        self._pixmap_cache[index] = self._render_sheet_pixmap(index)
+    # ---- live preview while dragging a page box or slider -----------------
+    #
+    # Composing and rendering a sheet takes too long to follow the pointer
+    # (hundreds of ms for scans), so a drag moves ready-made page images and
+    # the sheet is composed once, on release.
+
+    @staticmethod
+    def _layer_key(item: PageItem, zoom: float) -> tuple:
+        return (item.source_index, item.rotation, zoom) if item.kind == "source" else ()
+
+    def _page_layer(self, item: PageItem, zoom: float) -> QPixmap:
+        assert self.working is not None
+        key = self._layer_key(item, zoom)
+        pixmap = self._layer_cache.pop(key, None)
+        if pixmap is None:
+            if item.kind == "source":
+                pixmap = render_layer(page_layer_doc(self.working, item), PREVIEW_RENDER_DPI * zoom)
+            else:
+                pixmap = QPixmap()  # a blank page draws nothing
+        self._layer_cache[key] = pixmap  # (re)inserted last: the oldest is dropped first
+        while len(self._layer_cache) > LAYER_CACHE_SIZE:
+            del self._layer_cache[next(iter(self._layer_cache))]
+        return pixmap
+
+    def _begin_live(self, settings: CompositionSettings) -> None:
+        """Collects the images for the current sheet as laid out by `settings`."""
+        assert self.working is not None
+        self._idle_timer.stop()
+        pn = settings.page_numbers
+        labels = page_number_labels(pn, sum(1 for item in self.working.items if not item.hidden))
+        self._live = []
+        for box in sheet_page_boxes(self.working, settings, self._current_sheet_index):
+            label = labels[box.position - 1]
+            number = None
+            if label:
+                number = render_layer(number_layer_doc(box.rect, box.position, label, pn), PREVIEW_RENDER_DPI)
+            self._live.append((self._page_layer(box.item, settings.zoom), label, number))
+
+    def _update_live(self) -> None:
+        """Re-lays-out the collected images for the current settings."""
+        assert self.working is not None and self._live is not None
+        self._invalidate_composed()
+        settings = self.controls.settings()
+        boxes = self._current_page_boxes()
+        pages: list[LiveLayer] = []
+        numbers: list[LiveLayer] = []
+        for box, (page_pixmap, label, number_pixmap) in zip(boxes, self._live):
+            if not page_pixmap.isNull():
+                target = _to_scene(full_page_rect(self.working, settings, box))
+                pages.append(LiveLayer(page_pixmap, target, _to_scene(box.rect), settings.remove_background))
+            if number_pixmap is not None:
+                area = _to_scene(number_layer_rect(box.rect, box.position, label, settings.page_numbers))
+                numbers.append(LiveLayer(number_pixmap, area, area))
+        self.preview.set_live_layers(pages + numbers)
+        self._update_page_boxes()
+
+    def _end_live(self) -> None:
+        self._live = None
+        self.preview.set_live_layers(None)
 
     def _on_prev_sheet(self) -> None:
         if self._current_sheet_index > 0:
@@ -268,15 +365,14 @@ class MainWindow(QMainWindow):
             self._update_nav_buttons()
 
     def _on_next_sheet(self) -> None:
-        if self._composed is not None and self._current_sheet_index < self._composed.page_count - 1:
+        if self._current_sheet_index < self._sheet_total - 1:
             self._current_sheet_index += 1
             self._show_current_sheet(reset_view=False)
             self._update_nav_buttons()
 
     def _update_nav_buttons(self) -> None:
-        total = self._composed.page_count if self._composed is not None else 0
         self.preview.prev_btn.setEnabled(self._current_sheet_index > 0)
-        self.preview.next_btn.setEnabled(self._current_sheet_index < total - 1)
+        self.preview.next_btn.setEnabled(self._current_sheet_index < self._sheet_total - 1)
 
     # ---- print-safe-margin guide overlay --------------------------------
 
@@ -310,13 +406,7 @@ class MainWindow(QMainWindow):
         return sheet_page_boxes(self.working, self.controls.settings(), self._current_sheet_index)
 
     def _update_page_boxes(self) -> None:
-        scale = PREVIEW_RENDER_DPI / 72.0
-        self.preview.set_page_boxes(
-            [
-                (QRectF(b.rect.x0 * scale, b.rect.y0 * scale, b.rect.width * scale, b.rect.height * scale), b.can_crop)
-                for b in self._current_page_boxes()
-            ]
-        )
+        self.preview.set_page_boxes([(_to_scene(b.rect), b.can_crop) for b in self._current_page_boxes()])
 
     def _on_box_drag_started(self, index: int, handle: str) -> None:
         boxes = self._current_page_boxes()
@@ -332,14 +422,17 @@ class MainWindow(QMainWindow):
         new_settings = drag_page_box(self.working, base, box, handle, dx_px / scale, dy_px / scale)  # type: ignore[arg-type]
         if new_settings == self.controls.settings():
             return
-        self.controls.apply_settings(new_settings)  # no signals: composed and committed here
-        self._recompose(reset_view=False, current_sheet_only=True)
+        if self._live is None:
+            self._begin_live(base)
+        self.controls.apply_settings(new_settings)  # no signals: shown here, committed on release
+        self._update_live()
 
     def _on_box_drag_finished(self) -> None:
         if self._box_drag is None:
             return
         self._box_drag = None
-        self._recompose(reset_view=False)
+        if self._live is not None:  # i.e. it actually moved
+            self._recompose(reset_view=False)
         self._maybe_commit_settings_change()  # one undo step for the whole drag
 
     def _refit_zoom(self) -> None:
@@ -362,9 +455,14 @@ class MainWindow(QMainWindow):
     # ---- settings changes / undo commit --------------------------------
 
     def _on_controls_changed(self) -> None:
-        self._update_preview_live()
         if self._slider_dragging:
+            if self.working is None:
+                return
+            if self._live is None:
+                self._begin_live(self._last_settings)
+            self._update_live()
             return
+        self._update_preview_live()
         self._maybe_commit_settings_change()
 
     def _on_slider_pressed(self) -> None:
@@ -372,6 +470,8 @@ class MainWindow(QMainWindow):
 
     def _on_slider_released(self) -> None:
         self._slider_dragging = False
+        if self._live is not None:
+            self._recompose(reset_view=False)
         self._maybe_commit_settings_change()
 
     def _maybe_commit_settings_change(self) -> None:
@@ -476,14 +576,6 @@ class MainWindow(QMainWindow):
 
     def save_to(self, path: str) -> None:
         assert self.working is not None
-        # _composed already holds the full, up-to-date document (kept in
-        # sync by _recompose on every settings/page-list change) -- reuse
-        # it instead of composing again, so Save always matches exactly
-        # what the preview is showing.
-        if self._composed is None:
-            self._recompose(reset_view=False)
-        assert self._composed is not None
-
         # save() is synchronous and blocks the event loop -- a real
         # determinate/cancelable progress bar would need it split into a
         # background thread. For now, at least show a busy indicator for
@@ -498,7 +590,7 @@ class MainWindow(QMainWindow):
             QApplication.processEvents()
 
         try:
-            self._composed.save(path)
+            self._full_document().save(path)
             self._last_saved_state = (copy.deepcopy(self.controls.settings()), copy.deepcopy(self.working.items))
         except Exception as exc:
             QMessageBox.critical(self, "Couldn't save PDF", f"{path}\n\n{exc}")
@@ -512,12 +604,8 @@ class MainWindow(QMainWindow):
         if self.working is None:
             QMessageBox.information(self, "No PDF loaded", "Open a PDF first.")
             return
-        if self._composed is None:
-            self._recompose(reset_view=False)
-        assert self._composed is not None
-
         try:
-            printed = print_pdf_bytes(self._composed.tobytes())
+            printed = print_pdf_bytes(self._full_document().tobytes())
         except Exception as exc:
             QMessageBox.critical(self, "Couldn't print", str(exc))
             return
@@ -529,7 +617,7 @@ class MainWindow(QMainWindow):
         """Best-effort disaster-recovery copy: a Print that was never
         followed by an explicit Save is otherwise gone once the working
         document changes or the app quits."""
-        if self.working is None or self._composed is None:
+        if self.working is None:
             return
         current_state = (self.controls.settings(), self.working.items)
         if self._last_saved_state is not None and current_state == self._last_saved_state:
@@ -543,6 +631,6 @@ class MainWindow(QMainWindow):
             while target.exists():  # same-second collision -- disambiguate rather than overwrite
                 target = directory / f"{target.with_suffix('').name}-{n}{target.suffix}"
                 n += 1
-            self._composed.save(str(target))
+            self._full_document().save(str(target))
         except OSError:
             log.warning("Couldn't autosave the printed-but-unsaved PDF", exc_info=True)

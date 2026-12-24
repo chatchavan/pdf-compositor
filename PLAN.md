@@ -309,9 +309,18 @@ single source of truth for "what's next" across sessions.
       crops (`engine.drag_page_box`, pure and tested for all rotations: the
       dragged edge follows the pointer, the opposite edges stay put, so the
       offset is corrected too). Odd/even vs. unified settings are respected.
-      While dragging only the sheets up to the current one are recomposed;
-      release does the full recompose and one undo step. Option/Alt-drag
+      Release is one undo step (how the drag is drawn: see WP-R). Option/Alt-drag
       pans instead (boxes cover most of the view). Blank pages can only move.
+- [x] WP-R — Fast live dragging. A drag of a page box, crop handle or the
+      zoom/gap slider no longer composes anything: `_LiveSheetItem` covers
+      the sheet with one ready-made image per page (uncropped, so crop
+      handles just change the clip) plus one per page number, and only moves
+      them (~3 ms per step; was 15–440 ms). Release composes the sheet once.
+      The preview composes only the shown sheet (`compose(sheet_index=…)`),
+      so its cost no longer grows with the document; the whole output is
+      composed on demand by `MainWindow._full_document()` for Save/Print.
+      Page images and the adjacent sheets are prepared when idle. Tests:
+      `tests/test_live_preview.py` (live view vs. composed sheet).
 
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
 backlog item are done, plus WP-L (page numbers), WP-M (negative gap,

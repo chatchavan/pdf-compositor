@@ -129,8 +129,7 @@ def test_main_window_preview_save_and_undo(app, tmp_path):
     tab.template_edit.editingFinished.emit()  # disabled: still a settings change
     tab.enabled_checkbox.setChecked(True)
 
-    assert win._composed is not None
-    assert "P1" in win._composed[0].get_text()
+    assert "P1" in win._full_document()[0].get_text()
 
     out = tmp_path / "out.pdf"
     win.save_to(str(out))
@@ -141,5 +140,5 @@ def test_main_window_preview_save_and_undo(app, tmp_path):
 
     win._on_undo()
     assert not win.controls.settings().page_numbers.enabled
-    assert "P1" not in win._composed[0].get_text()
+    assert "P1" not in win._full_document()[0].get_text()
     win.close()

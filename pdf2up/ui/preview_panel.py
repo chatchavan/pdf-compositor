@@ -10,6 +10,8 @@ stable across unrelated slider changes.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QBrush, QColor, QMouseEvent, QPainter, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import (
@@ -51,6 +53,50 @@ _HANDLES: dict[str, tuple[float, float, Qt.CursorShape]] = {
 }
 
 
+@dataclass
+class LiveLayer:
+    """One ready-made image on the sheet during a live drag, in the pixel
+    space of the sheet's pixmap: `pixmap` is stretched over `target`, and
+    only what lies inside `clip` is shown."""
+
+    pixmap: QPixmap
+    target: QRectF
+    clip: QRectF
+    multiply: bool = False
+
+
+class _LiveSheetItem(QGraphicsItem):
+    """Stands in for the composed sheet while something is dragged: white
+    paper with the page images on it. Moving them is only a repaint."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._sheet = QRectF()
+        self._layers: list[LiveLayer] = []
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self.setZValue(1)  # above the composed pixmap, below all guides and boxes
+
+    def set_content(self, sheet: QRectF, layers: list[LiveLayer]) -> None:
+        self.prepareGeometryChange()
+        self._sheet = sheet
+        self._layers = layers
+        self.update()
+
+    def boundingRect(self) -> QRectF:  # noqa: N802 - Qt override
+        return self._sheet
+
+    def paint(self, painter: QPainter, _option, _widget=None) -> None:
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.fillRect(self._sheet, Qt.GlobalColor.white)
+        for layer in self._layers:
+            painter.save()
+            painter.setClipRect(layer.clip.intersected(self._sheet), Qt.ClipOperation.IntersectClip)
+            if layer.multiply:
+                painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Multiply)
+            painter.drawPixmap(layer.target, layer.pixmap, QRectF(layer.pixmap.rect()))
+            painter.restore()
+
+
 class _BoxHandle(QGraphicsRectItem):
     """A small square on the box's edge/corner; forwards its mouse events
     to the owning `_PageBoxItem`."""
@@ -85,7 +131,7 @@ class _PageBoxItem(QGraphicsRectItem):
     the page ("move"); dragging one of its eight handles crops it. The item
     only reports pointer travel in scene pixels since the press -- what that
     means for the settings is the main window's business -- and is then
-    re-laid-out from the recomposed result, so it never moves itself."""
+    re-laid-out from the new settings, so it never moves itself."""
 
     def __init__(self, panel: "PreviewPanel", index: int) -> None:
         super().__init__()
@@ -219,6 +265,9 @@ class PreviewPanel(QWidget):
         self.scene = QGraphicsScene(self)
         self.pixmap_item = QGraphicsPixmapItem()
         self.scene.addItem(self.pixmap_item)
+        self._live_item = _LiveSheetItem()
+        self._live_item.setVisible(False)
+        self.scene.addItem(self._live_item)
         self.view = QGraphicsView(self.scene)
         self.view.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.view.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
@@ -339,12 +388,19 @@ class PreviewPanel(QWidget):
     def clear(self) -> None:
         self._loaded = False
         self.pixmap_item.setPixmap(QPixmap())
+        self.set_live_layers(None)
         self.set_margin_guides([])
         self.set_sheet_outline(None)
         self.set_page_boxes([])
         self.drop_hint.setVisible(True)
         self.view.setVisible(False)
         self.toolbar_widget.setVisible(False)
+
+    def set_live_layers(self, layers: list[LiveLayer] | None) -> None:
+        """Cover the composed sheet with movable page images during a drag;
+        `None` shows the composed sheet again."""
+        self._live_item.setVisible(layers is not None)
+        self._live_item.set_content(QRectF(self.pixmap_item.pixmap().rect()), layers or [])
 
     # ---- always-on composed-sheet outline -------------------------------
 
@@ -388,7 +444,7 @@ class PreviewPanel(QWidget):
     def set_page_boxes(self, boxes: list[tuple[QRectF, bool]]) -> None:
         """One dashed, draggable box per page, as (rect in pixmap pixels,
         croppable). Existing items are reused so that a box being dragged
-        survives the recomposition its own drag triggers."""
+        survives the updates its own drag triggers."""
         while len(self._page_box_items) > len(boxes):
             self.scene.removeItem(self._page_box_items.pop())
         for i, (rect, can_crop) in enumerate(boxes):
