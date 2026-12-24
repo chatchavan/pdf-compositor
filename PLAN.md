@@ -342,6 +342,5 @@ All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
 backlog item are done, plus WP-L (page numbers), WP-M (negative gap,
 zoom/gap fields) WP-N (dialog folders, drop onto a loaded preview), WP-O (4-up page
 order), WP-P (remove page background), WP-Q (direct manipulation), WP-R (fast
-live dragging), WP-S (print dialog PDF menu)
-and WP-T (quiet testing). New
-requests should be added here as they come in.
+live dragging), WP-S (print dialog PDF menu) and WP-T (quiet
+testing). New requests should be added here as they come in.

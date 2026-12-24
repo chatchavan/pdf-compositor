@@ -33,7 +33,7 @@ TIMEOUT_S = 30
 def frontmost_pid() -> int | None:
     asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
     info = subprocess.run(["lsappinfo", "info", "-only", "pid", asn], capture_output=True, text=True).stdout
-    match = re.search(r"(\d+)\s*$", info)
+    match = re.search(r"\bpid\s*=\s*(\d+)", info)
     return int(match.group(1)) if match else None
 
 
@@ -103,9 +103,9 @@ def main() -> int:
         watcher.join()
         for leftover in [pid] if pid else running_instances(app):  # none were running before
             os.kill(int(leftover), signal.SIGTERM)
-    assert any(watcher.pids), "couldn't tell which app was frontmost"
+    assert None not in watcher.pids, "couldn't tell which app was frontmost"
     assert pid not in watcher.pids, "the app took the focus"
-    print(f"ok: never frontmost ({watcher.samples} samples)")
+    print(f"ok: never frontmost ({watcher.samples} samples; frontmost: pid {watcher.pids})")
     print(f"screenshot: {scratch / SCREENSHOT_FILE}")
     return 0
 
