@@ -321,9 +321,21 @@ single source of truth for "what's next" across sessions.
       composed on demand by `MainWindow._full_document()` for Save/Print.
       Page images and the adjacent sheets are prepared when idle. Tests:
       `tests/test_live_preview.py` (live view vs. composed sheet).
+- [x] WP-S — "Open in PDF Compositor" in the print dialog's PDF menu. The
+      build script links the app into `~/Library/PDF Services` (a symlink to
+      the .app, like Apple's "Send in Mail"; scripts and Automator plug-ins
+      there are reported broken since Big Sur). The spec, now tracked,
+      declares the PDF document type (rank Alternate) and a bundle id. A PDF
+      handed over from a temp folder is copied to `~/Library/Application
+      Support/PDF Compositor/Received` (`pdf2up/received_store.py`), removed
+      after 14 days; Save then suggests Documents. An incoming PDF replaces
+      the open one without asking (user's choice). Tests:
+      `tests/test_received_store.py`; the click in a real print dialog has to
+      be checked by hand.
 
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
 backlog item are done, plus WP-L (page numbers), WP-M (negative gap,
 zoom/gap fields) WP-N (dialog folders, drop onto a loaded preview), WP-O (4-up page
-order), WP-P (remove page background) and WP-Q (direct manipulation). New
+order), WP-P (remove page background), WP-Q (direct manipulation), WP-R (fast
+live dragging) and WP-S (print dialog PDF menu). New
 requests should be added here as they come in.

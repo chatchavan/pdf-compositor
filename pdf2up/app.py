@@ -3,6 +3,7 @@ import sys
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
+from pdf2up.received_store import default_received_dir, keep_if_temporary
 from pdf2up.ui.main_window import MainWindow
 
 
@@ -18,7 +19,8 @@ def pdf_from_argv(argv: list[str]) -> str | None:
 
 class CompositorApplication(QApplication):
     """Opens PDFs handed over by macOS (`open -a "PDF Compositor" file.pdf`,
-    dropping on the Dock icon): Qt delivers the open-document Apple Event as
+    dropping on the Dock icon, "Open in PDF Compositor" in the print dialog's
+    PDF menu): Qt delivers the open-document Apple Event as
     a QFileOpenEvent on the application. One that arrives before the window
     exists is kept until `window` is set."""
 
@@ -40,10 +42,12 @@ class CompositorApplication(QApplication):
 
     def event(self, e: QEvent) -> bool:  # noqa: N802 - Qt override
         if e.type() == QEvent.Type.FileOpen and e.file():
+            # Copied right away: a printed PDF is a temporary file.
+            path = keep_if_temporary(e.file(), default_received_dir())
             if self._window is not None:
-                self._window.open_file(e.file())
+                self._window.open_file(path)
             else:
-                self._pending = e.file()
+                self._pending = path
             return True
         return super().event(e)
 

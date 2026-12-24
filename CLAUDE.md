@@ -25,7 +25,17 @@ Build incrementally per spec and confirm each milestone; prefer modular refactor
 - `pdf2up/settings_store.py` persists settings via `QSettings` (per-user
   prefs, not a repo file): last-used auto-restore plus named profiles.
 
+- Preview: only the shown sheet is composed (`compose(sheet_index=…)`); Save
+  and Print get the whole output from `MainWindow._full_document()`. Drags
+  (page boxes, zoom/gap sliders) compose nothing until release: they move
+  ready-made page images (`_begin_live`/`_update_live`, `_LiveSheetItem`).
+  Anything new that is drawn on a sheet must be added to that live view too.
+- `PDF Compositor.spec` is tracked and is the build's source of truth (document
+  types, bundle id); don't regenerate it with PyInstaller command-line options.
+- Print dialog hand-off: `Ω build app.command` symlinks the app into
+  `~/Library/PDF Services`; `pdf2up/received_store.py` copies temporary PDFs.
+
 ## Plan
 See `PLAN.md` for the consolidated work-package backlog. All planned work
-packages (WP0–WP13, WP-A–WP-L) plus the settings/profiles backlog item are done as of
+packages (WP0–WP13, WP-A–WP-S) plus the settings/profiles backlog item are done as of
 this writing; treat new requests as new entries to add there.

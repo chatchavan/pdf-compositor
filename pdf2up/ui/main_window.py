@@ -37,6 +37,7 @@ from pdf2up.engine import (
     sheet_outline_box,
     sheet_page_boxes,
 )
+from pdf2up.received_store import default_received_dir
 from pdf2up.rendering import pymupdf_pixmap_to_qpixmap, render_layer
 from pdf2up.settings_store import SettingsStore
 from pdf2up.ui.controls_panel import MODE_LABELS, ControlsPanel
@@ -91,12 +92,13 @@ class MainWindow(QMainWindow):
         # While a page box is being dragged: the settings and boxes as they were at the press.
         self._box_drag: tuple[CompositionSettings, list[PageBox], PageBox, str] | None = None
 
-        try:
-            removed = cleanup_old_autosaves(default_autosave_dir())
-            if removed:
-                log.info("Removed %d stale printed-but-unsaved autosave(s)", removed)
-        except OSError:
-            log.warning("Couldn't clean up printed-but-unsaved autosaves", exc_info=True)
+        for directory in (default_autosave_dir(), default_received_dir()):
+            try:
+                removed = cleanup_old_autosaves(directory)
+                if removed:
+                    log.info("Removed %d stale file(s) from %s", removed, directory)
+            except OSError:
+                log.warning("Couldn't clean up %s", directory, exc_info=True)
 
         central = QWidget()
         root = QVBoxLayout(central)
@@ -566,7 +568,10 @@ class MainWindow(QMainWindow):
             return
         mode = self.controls.mode()
         source = Path(self.working.source_path)
-        save_dir = Path(self.settings_store.last_dir("save") or source.parent)
+        source_dir = source.parent
+        if source_dir == default_received_dir():  # a hidden folder of the app's own
+            source_dir = Path.home() / "Documents"
+        save_dir = Path(self.settings_store.last_dir("save") or source_dir)
         suggested = str(save_dir / f"{source.stem}-{mode}.pdf")
         path, _ = QFileDialog.getSaveFileName(self, f"Save {MODE_LABELS[mode]} PDF", suggested, "PDF files (*.pdf)")
         if not path:
