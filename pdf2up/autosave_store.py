@@ -9,13 +9,19 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from pdf2up import quiet_test
+
 APP_SUPPORT_DIRNAME = "PDF Compositor"
 AUTOSAVE_SUBDIR = "Printed"
 MAX_AGE_DAYS = 14.0
 
 
+def app_support_dir() -> Path:
+    return quiet_test.scratch_dir() or Path.home() / "Library" / "Application Support" / APP_SUPPORT_DIRNAME
+
+
 def default_autosave_dir() -> Path:
-    return Path.home() / "Library" / "Application Support" / APP_SUPPORT_DIRNAME / AUTOSAVE_SUBDIR
+    return app_support_dir() / AUTOSAVE_SUBDIR
 
 
 def autosave_filename(source_stem: str, when: datetime | None = None) -> str:

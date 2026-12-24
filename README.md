@@ -54,4 +54,15 @@ The menu item is the symlink `~/Library/PDF Services/Open in PDF Compositor`;
 delete it to remove the item. The app keeps a copy of each received PDF in
 `~/Library/Application Support/PDF Compositor/Received` for 14 days.
 
+## Test the built app without being disturbed
+
+```bash
+QUIET=1 "./Ω build app.command"             # build and install; Finder stays in the background
+.venv/bin/python scripts/quiet_app_test.py  # opens PDFs like the print dialog does
+```
+
+The test app opens on the second screen (if there is one), never takes the
+focus, uses a scratch folder instead of your settings, and quits by itself.
+It is skipped while PDF Compositor is already running.
+
 See `PLAN.md` for the current work-package backlog.

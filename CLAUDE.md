@@ -34,6 +34,10 @@ Build incrementally per spec and confirm each milestone; prefer modular refactor
   types, bundle id); don't regenerate it with PyInstaller command-line options.
 - Print dialog hand-off: `Ω build app.command` symlinks the app into
   `~/Library/PDF Services`; `pdf2up/received_store.py` copies temporary PDFs.
+- **Never take the user's focus when testing.** Use `QT_QPA_PLATFORM=offscreen`
+  for everything that allows it; for the built app use only
+  `scripts/quiet_app_test.py` (quiet mode in `pdf2up/quiet_test.py`), and
+  build with `QUIET=1`. Never start the app with a plain `open` or `main.py`.
 
 ## Plan
 See `PLAN.md` for the consolidated work-package backlog. All planned work

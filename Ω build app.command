@@ -18,4 +18,5 @@ else
   ln -sfn "/Applications/PDF Compositor.app" "$service"
 fi
 
-open ./dist
+# QUIET=1: don't bring Finder to the front (automated builds).
+[ -n "$QUIET" ] || open ./dist

@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from pdf2up import quiet_test
 from pdf2up.autosave_store import autosave_filename, cleanup_old_autosaves, default_autosave_dir
 from pdf2up.engine import (
     CompositionSettings,
@@ -178,6 +179,10 @@ class MainWindow(QMainWindow):
         """Loads a PDF handed over from outside (command line, macOS open-
         document event) and brings the window to the front."""
         self._load(path)
+        quiet_dir = quiet_test.scratch_dir()
+        if quiet_dir is not None:
+            quiet_test.report(self, quiet_dir)
+            return
         self.raise_()
         self.activateWindow()
 

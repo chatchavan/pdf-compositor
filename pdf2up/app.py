@@ -1,9 +1,11 @@
 import sys
 
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, QSettings
 from PySide6.QtWidgets import QApplication
 
+from pdf2up import quiet_test
 from pdf2up.received_store import default_received_dir, keep_if_temporary
+from pdf2up.settings_store import SettingsStore
 from pdf2up.ui.main_window import MainWindow
 
 
@@ -54,7 +56,14 @@ class CompositorApplication(QApplication):
 
 def main() -> int:
     app = CompositorApplication(sys.argv)
-    window = MainWindow()
+    quiet_dir = quiet_test.scratch_dir()
+    if quiet_dir is None:
+        window = MainWindow()
+    else:
+        quiet_test.make_app_unfocusable()
+        settings = QSettings(str(quiet_dir / "settings.ini"), QSettings.Format.IniFormat)
+        window = MainWindow(SettingsStore(settings))
+        quiet_test.prepare_window(window)
     window.show()
     path = pdf_from_argv(app.arguments())
     if path:

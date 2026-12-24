@@ -332,10 +332,16 @@ single source of truth for "what's next" across sessions.
       the open one without asking (user's choice). Tests:
       `tests/test_received_store.py`; the click in a real print dialog has to
       be checked by hand.
+- [x] WP-T — Quiet testing of the built app: `scripts/quiet_app_test.py` and
+      `pdf2up/quiet_test.py` (env `PDF_COMPOSITOR_QUIET_TEST=<scratch folder>`:
+      accessory app, unfocusable window on a secondary screen, own settings
+      and files). Checks both print-dialog hand-offs and that the app was
+      never frontmost. `QUIET=1` stops the build script from opening Finder.
 
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
 backlog item are done, plus WP-L (page numbers), WP-M (negative gap,
 zoom/gap fields) WP-N (dialog folders, drop onto a loaded preview), WP-O (4-up page
 order), WP-P (remove page background), WP-Q (direct manipulation), WP-R (fast
-live dragging) and WP-S (print dialog PDF menu). New
+live dragging), WP-S (print dialog PDF menu)
+and WP-T (quiet testing). New
 requests should be added here as they come in.

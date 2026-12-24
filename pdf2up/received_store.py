@@ -9,7 +9,7 @@ import logging
 import shutil
 from pathlib import Path
 
-from pdf2up.autosave_store import APP_SUPPORT_DIRNAME
+from pdf2up.autosave_store import app_support_dir
 
 log = logging.getLogger(__name__)
 
@@ -17,7 +17,7 @@ RECEIVED_SUBDIR = "Received"
 
 
 def default_received_dir() -> Path:
-    return Path.home() / "Library" / "Application Support" / APP_SUPPORT_DIRNAME / RECEIVED_SUBDIR
+    return app_support_dir() / RECEIVED_SUBDIR
 
 
 def is_temporary(path: Path) -> bool:
