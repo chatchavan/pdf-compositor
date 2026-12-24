@@ -62,7 +62,7 @@ QUIET=1 "./Ω build app.command"             # build and install; Finder stays i
 ```
 
 The test app opens on the second screen (if there is one), never takes the
-focus, uses a scratch folder instead of your settings, and quits by itself.
-It is skipped while PDF Compositor is already running.
+focus, uses a scratch folder instead of your settings, and quits by itself. It
+is a temporary copy, so you can keep using PDF Compositor meanwhile.
 
 See `PLAN.md` for the current work-package backlog.

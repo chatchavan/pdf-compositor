@@ -335,8 +335,11 @@ single source of truth for "what's next" across sessions.
 - [x] WP-T — Quiet testing of the built app: `scripts/quiet_app_test.py` and
       `pdf2up/quiet_test.py` (env `PDF_COMPOSITOR_QUIET_TEST=<scratch folder>`:
       accessory app, unfocusable window on a secondary screen, own settings
-      and files). Checks both print-dialog hand-offs and that the app was
-      never frontmost. `QUIET=1` stops the build script from opening Finder.
+      and files). It runs a temporary copy of the app marked `LSUIElement`,
+      with `QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM=1`: without that
+      variable Qt activates itself at launch, even then. Checks opening a PDF
+      cold and warm, and that the app was never frontmost (if it is, it is
+      stopped at once and the test fails). `QUIET=1` stops the build script from opening Finder.
 
 All planned work packages (WP0–WP13, WP-A–WP-K) and the settings/profiles
 backlog item are done, plus WP-L (page numbers), WP-M (negative gap,
