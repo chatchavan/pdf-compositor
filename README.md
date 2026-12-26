@@ -66,3 +66,7 @@ focus, uses a scratch folder instead of your settings, and quits by itself. It
 is a temporary copy, so you can keep using PDF Compositor meanwhile.
 
 See `PLAN.md` for the current work-package backlog.
+
+## License
+
+Copyright (C) 2026 Chat Wacharamanotham. Licensed under the [GNU AGPL-3.0](LICENSE), or (at your option) any later version. The app uses [PyMuPDF](https://github.com/pymupdf/PyMuPDF), which is also AGPL-3.0.

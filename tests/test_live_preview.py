@@ -25,7 +25,7 @@ from pdf2up.engine import (
 )
 from pdf2up.settings_store import SettingsStore
 
-SAMPLE = Path(__file__).resolve().parent.parent / "test" / "example_white_background" / "2.pdf"
+SAMPLE = Path(__file__).resolve().parent.parent / "test" / "white_background.pdf"
 
 
 @pytest.fixture(scope="module")
@@ -39,7 +39,7 @@ def pdf(tmp_path_factory):
     path = tmp_path_factory.mktemp("live") / "seven.pdf"
     with pymupdf.open(SAMPLE) as src, pymupdf.open() as doc:
         for i in range(7):
-            doc.insert_pdf(src, from_page=0, to_page=0)
+            doc.insert_pdf(src, from_page=1, to_page=1)
             doc[i].insert_text((80, 200), f"PAGE {i}", fontsize=60, color=(1, 0, 0))
         doc.save(path)
     return path

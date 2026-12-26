@@ -23,7 +23,7 @@ from pdf2up.engine import (
 from pdf2up.ui.controls_panel import ControlsPanel
 
 TEST_DIR = Path(__file__).resolve().parent.parent / "test"
-WHITE_BG = TEST_DIR / "example_white_background" / "1.pdf"
+WHITE_BG = TEST_DIR / "white_background.pdf"
 TEST_INPUT = TEST_DIR / "test_input.pdf"
 
 
